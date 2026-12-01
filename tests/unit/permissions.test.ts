@@ -24,6 +24,7 @@ const MATRIX: [Capability, boolean, boolean, boolean, boolean][] = [
   ["lead.addNote", true, true, true, false],
   ["lead.addFeedback", true, true, false, false],
   ["lead.manageFollowUp", true, true, true, false],
+  ["lead.sendEmail", true, false, true, false],
 ];
 
 describe("can()", () => {
@@ -43,6 +44,6 @@ describe("can()", () => {
     // A capability added to permissions.ts without a matrix row fails here.
     const caps = new Set(MATRIX.map(([c]) => c));
     expect(caps.size).toBe(MATRIX.length);
-    expect(caps.size).toBe(15);
+    expect(caps.size).toBe(16);
   });
 });

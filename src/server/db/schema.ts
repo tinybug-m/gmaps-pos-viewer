@@ -12,15 +12,16 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import { CALL_OUTCOMES, PIPELINE_STATUSES, ROLES } from "../../lib/workflow";
+import { CALL_OUTCOMES, PIPELINE_STATUSES, ROLES, SKIP_REASONS } from "../../lib/workflow";
 import type { RawLead } from "../../types/lead";
 
 /*
  * Conventions
  * - Primary keys are UUIDs, every timestamp is timestamptz.
  * - History tables (lead_assignments, call_logs, lead_notes, follow_ups,
- *   lead_status_changes, audit_log) are append-only. Corrections void a row
+ *   lead_status_changes, lead_skips, lead_emails, audit_log) are append-only. Corrections void a row
  *   with a reason. drizzle/0001_history_guards.sql adds triggers that reject
  *   any UPDATE other than voiding/closing a row once, and every DELETE.
  * - The four auth tables (users, sessions, accounts, verifications) follow
@@ -33,6 +34,10 @@ export const roleEnum = pgEnum("user_role", ROLES);
 export const pipelineStatusEnum = pgEnum("pipeline_status", PIPELINE_STATUSES);
 export const callOutcomeEnum = pgEnum("call_outcome", CALL_OUTCOMES);
 export const noteKindEnum = pgEnum("note_kind", ["note", "feedback"]);
+/** Why a call row was voided: an admin correction, the caller's own undo, or replaced by a corrected outcome. */
+export const callVoidKindEnum = pgEnum("call_void_kind", ["void", "undo", "correction"]);
+export const skipReasonEnum = pgEnum("skip_reason", SKIP_REASONS);
+export const emailStatusEnum = pgEnum("email_status", ["sending", "sent", "failed"]);
 
 // ---------------------------------------------------------------- auth
 
@@ -151,6 +156,8 @@ export const leads = pgTable(
     lastOutcome: callOutcomeEnum("last_outcome"),
     // Set when a lead reaches a state a supervisor should look at; cleared by their feedback.
     reviewRequestedAt: ts("review_requested_at"),
+    // Set when the owner deliberately skips the lead; cleared by the next call. Queues put skipped leads last.
+    lastSkippedAt: ts("last_skipped_at"),
     version: integer("version").notNull().default(1),
     firstImportId: uuid("first_import_id").references(() => importBatches.id),
     lastImportId: uuid("last_import_id").references(() => importBatches.id),
@@ -222,9 +229,18 @@ export const callLogs = pgTable(
     notes: text("notes"),
     durationSec: integer("duration_sec"),
     calledAt: ts("called_at").notNull().defaultNow(),
+    // The lead's version right after this call. Undo is allowed only while the lead is still at it (nothing happened since).
+    versionAfter: integer("version_after"),
+    // The lead's review flag before this call, so an undo can put it back.
+    reviewBefore: ts("review_before"),
+    // Set on the row that replaces a call whose outcome was corrected.
+    correctsCallId: uuid("corrects_call_id").references((): AnyPgColumn => callLogs.id),
     ...voidColumns,
+    voidKind: callVoidKindEnum("void_kind"),
   },
   (t) => [
+    index("call_logs_corrects_idx").on(t.correctsCallId).where(sql`${t.correctsCallId} is not null`),
+    check("call_logs_void_kind_only_voided", sql`${t.voidKind} is null or ${t.voidedAt} is not null`),
     index("call_logs_lead_idx").on(t.leadId, t.calledAt),
     index("call_logs_user_idx").on(t.userId, t.calledAt),
     check("call_logs_duration_range", sql`${t.durationSec} is null or ${t.durationSec} between 0 and 14400`),
@@ -283,6 +299,8 @@ export const followUps = pgTable(
     completedAt: ts("completed_at"),
     completedBy: uuid("completed_by").references(() => users.id),
     completedByCallId: uuid("completed_by_call_id").references(() => callLogs.id),
+    // The call that booked this follow-up, if any; undoing that call cancels it.
+    createdByCallId: uuid("created_by_call_id").references(() => callLogs.id),
     cancelledAt: ts("cancelled_at"),
     cancelledBy: uuid("cancelled_by").references(() => users.id),
   },
@@ -321,6 +339,76 @@ export const leadStatusChanges = pgTable(
     index("lead_status_changes_lead_idx").on(t.leadId, t.createdAt),
     index("lead_status_changes_user_idx").on(t.changedBy, t.createdAt),
     check("lead_status_changes_differs", sql`${t.fromStatus} <> ${t.toStatus}`),
+  ],
+);
+
+/** A lead its owner deliberately passed over without calling. Not a call: it never counts as an attempt. Undo voids it. */
+export const leadSkips = pgTable(
+  "lead_skips",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    reason: skipReasonEnum("reason").notNull(),
+    note: text("note"),
+    skippedAt: ts("skipped_at").notNull().defaultNow(),
+    versionAfter: integer("version_after").notNull(),
+    ...voidColumns,
+  },
+  (t) => [
+    index("lead_skips_lead_idx").on(t.leadId, t.skippedAt),
+    index("lead_skips_user_idx").on(t.userId, t.skippedAt),
+    check("lead_skips_note_length", sql`${t.note} is null or char_length(${t.note}) <= 500`),
+    check("lead_skips_other_needs_note", sql`${t.reason} <> 'other' or ${t.note} is not null`),
+    check(
+      "lead_skips_void_complete",
+      sql`(${t.voidedAt} is null and ${t.voidedBy} is null and ${t.voidReason} is null) or (${t.voidedAt} is not null and ${t.voidedBy} is not null and ${t.voidReason} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * Every email sent to a lead from the app. The row is written as `sending`
+ * before the mail server is contacted and settled once, to `sent` or
+ * `failed`, so a send is never lost even if the app stops halfway.
+ * `request_id` comes from the compose form: a double click or a retried
+ * request finds the existing row instead of sending twice.
+ */
+export const leadEmails = pgTable(
+  "lead_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id),
+    sentBy: uuid("sent_by")
+      .notNull()
+      .references(() => users.id),
+    requestId: uuid("request_id").notNull().unique(),
+    templateId: text("template_id").notNull(),
+    fromAddress: text("from_address").notNull(),
+    toAddress: text("to_address").notNull(),
+    subject: text("subject").notNull(),
+    bodyText: text("body_text").notNull(),
+    bodyHtml: text("body_html").notNull(),
+    status: emailStatusEnum("status").notNull().default("sending"),
+    providerMessageId: text("provider_message_id"),
+    errorCode: text("error_code"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    completedAt: ts("completed_at"),
+  },
+  (t) => [
+    index("lead_emails_lead_idx").on(t.leadId, t.createdAt),
+    index("lead_emails_sender_idx").on(t.sentBy, t.createdAt),
+    check("lead_emails_subject_length", sql`char_length(${t.subject}) between 1 and 300`),
+    check("lead_emails_text_length", sql`char_length(${t.bodyText}) <= 50000`),
+    check("lead_emails_html_length", sql`char_length(${t.bodyHtml}) <= 200000`),
+    check("lead_emails_settled", sql`(${t.status} = 'sending') = (${t.completedAt} is null)`),
+    check("lead_emails_failed_code", sql`${t.status} <> 'failed' or ${t.errorCode} is not null`),
   ],
 );
 
@@ -367,6 +455,8 @@ export const schema = {
   leadNotes,
   followUps,
   leadStatusChanges,
+  leadSkips,
+  leadEmails,
   auditLog,
   loginThrottle,
 };

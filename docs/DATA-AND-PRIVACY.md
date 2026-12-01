@@ -12,6 +12,10 @@
   ```
   Admins can do the same through **Import** in the app. Re-running an import changes nothing, and the source file is only read. **Assign file** can also import a file's missing businesses and give them to one team member in a single step. It adds new businesses only and never changes existing leads.
 
+## Emails sent to prospects
+
+Every email sent from a lead page is kept in `lead_emails`: sender, recipient address, subject, and the exact HTML and plain text that went out, so the team can see what each business was told. Rows can't be edited or deleted (database triggers, migration 0004). The audit log records that an email was sent or failed, never the address or content. Anyone who can see the lead sees its emails.
+
 ## Real exports never go in git
 
 Exports with phones, emails or decision-maker names must **never** be committed, attached to issues, or used as test fixtures. Import them from a local path outside the repo. Tests and E2E use synthetic data only.

@@ -14,7 +14,11 @@ import {
   type LogCallResult,
   type StatusResult,
 } from "@/server/dal/activity";
+import { correctCall, skipLead, undoCall, undoSkip, type CorrectResult, type SkipResult, type UndoResult } from "@/server/dal/corrections";
+import { sendLeadEmail, type SendEmailResult } from "@/server/dal/emails";
 import { getDb } from "@/server/db/client";
+import { emailConfig } from "@/server/email/config";
+import { createMailer } from "@/server/email/mailer";
 import type { Result } from "@/server/result";
 
 // Each action is a public endpoint: the DAL validates the input, locks the
@@ -57,4 +61,30 @@ export async function cancelFollowUpAction(input: unknown): Promise<Result> {
 export async function voidEntryAction(input: unknown): Promise<Result> {
   const { viewer, ctx } = await context();
   return done(await voidEntry(getDb(), viewer, input, ctx));
+}
+
+export async function undoCallAction(input: unknown): Promise<UndoResult> {
+  const { viewer, ctx } = await context();
+  return done(await undoCall(getDb(), viewer, input, ctx));
+}
+
+export async function correctCallAction(input: unknown): Promise<CorrectResult> {
+  const { viewer, ctx } = await context();
+  return done(await correctCall(getDb(), viewer, input, ctx));
+}
+
+export async function skipLeadAction(input: unknown): Promise<SkipResult> {
+  const { viewer, ctx } = await context();
+  return done(await skipLead(getDb(), viewer, input, ctx));
+}
+
+export async function undoSkipAction(input: unknown): Promise<UndoResult> {
+  const { viewer, ctx } = await context();
+  return done(await undoSkip(getDb(), viewer, input, ctx));
+}
+
+export async function sendLeadEmailAction(input: unknown): Promise<SendEmailResult> {
+  const { viewer, ctx } = await context();
+  const config = emailConfig();
+  return done(await sendLeadEmail(getDb(), viewer, input, { config, mailer: createMailer(config), ip: ctx.ip }));
 }

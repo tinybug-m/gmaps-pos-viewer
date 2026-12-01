@@ -7,7 +7,7 @@ import LeadDetails from "@/components/LeadDetails";
 import PipelineBadge from "@/components/PipelineBadge";
 import { card } from "@/components/ui/styles";
 import { can } from "@/lib/permissions";
-import { nextInQueue, queueOrder } from "@/lib/queue";
+import { nextInQueue, prevInQueue, queueOrder } from "@/lib/queue";
 import { formatDateTime } from "@/lib/time";
 import { isTerminal, OUTCOME_LABEL } from "@/lib/workflow";
 import { requireViewer } from "@/server/auth/session";
@@ -15,7 +15,11 @@ import { getLeadActivity } from "@/server/dal/activity";
 import { getLeadForViewer, getQueue } from "@/server/dal/leads";
 import { getDb } from "@/server/db/client";
 
+import { draftForLead, recipientsFor } from "@/lib/email/outreach";
+import { emailConfig, publicEmailSettings } from "@/server/email/config";
+
 import CallLogger from "./CallLogger";
+import EmailComposer from "./EmailComposer";
 import { FollowUpPanel, NoteForm, StatusChanger } from "./LeadControls";
 import Timeline from "./Timeline";
 
@@ -27,7 +31,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const db = getDb();
   const now = new Date();
   // Someone else's lead and a lead that doesn't exist look the same: 404.
-  const [lead, activity] = await Promise.all([getLeadForViewer(db, viewer, id, now), getLeadActivity(db, viewer, id)]);
+  const [lead, activity] = await Promise.all([getLeadForViewer(db, viewer, id, now), getLeadActivity(db, viewer, id, now)]);
   if (!lead || !activity) notFound();
 
   const w = lead.workflow;
@@ -38,10 +42,16 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const canStatus = editable && can(viewer, "lead.changeStatus", ref);
   const canFollowUp = editable && !terminal && can(viewer, "lead.manageFollowUp", ref);
   const canNote = editable && can(viewer, "lead.addNote", ref);
+  const canEmail = editable && can(viewer, "lead.sendEmail", ref);
+  const emailSettings = canEmail ? publicEmailSettings(emailConfig(), viewer.name) : null;
+  const lastEmail = activity.entries.find((e) => e.kind === "email" && e.status === "sent");
 
   // "Next" walks the queue of whoever owns this lead, so an admin covering for a caller follows their order.
   const queue = w.assignee && canLog ? await getQueue(db, viewer, w.assignee.id, now) : null;
-  const nextLeadId = queue ? nextInQueue(queueOrder(queue), lead.id) : null;
+  const order = queue ? queueOrder(queue) : [];
+  const nextLeadId = queue ? nextInQueue(order, lead.id) : null;
+  const prevLeadId = queue ? prevInQueue(order, lead.id) : null;
+  const position = order.indexOf(lead.id);
   const backHref = viewer.role === "caller" ? "/queue" : "/leads";
 
   return (
@@ -57,10 +67,25 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
             {lead.city}
           </p>
         </div>
-        {nextLeadId && (
-          <Link href={`/leads/${nextLeadId}`} className="self-start text-sm font-medium text-slate-700 hover:text-slate-900">
-            Skip to next lead →
-          </Link>
+        {queue && (prevLeadId || nextLeadId) && (
+          // Plain browsing: nothing is recorded. A deliberate skip, with a reason, lives in the call panel.
+          <nav aria-label="Queue" className="flex items-center gap-3 self-start text-sm text-slate-600">
+            {prevLeadId && (
+              <Link href={`/leads/${prevLeadId}`} className="font-medium text-slate-700 hover:text-slate-900">
+                ← Previous
+              </Link>
+            )}
+            {position >= 0 && (
+              <span>
+                {position + 1} of {order.length}
+              </span>
+            )}
+            {nextLeadId && (
+              <Link href={`/leads/${nextLeadId}`} className="font-medium text-slate-700 hover:text-slate-900" title="Open the next lead without recording anything">
+                Next →
+              </Link>
+            )}
+          </nav>
         )}
       </div>
 
@@ -93,6 +118,11 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
       {w.archived && (
         <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">This lead is archived. Its history is read-only.</p>
       )}
+      {w.skippedAt && !terminal && (
+        <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">
+          Skipped without calling on {formatDateTime(w.skippedAt)}. It waits at the end of the queue until someone calls it.
+        </p>
+      )}
       {w.reviewRequested && can(viewer, "lead.addFeedback") && (
         <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
           Waiting for review. Leave feedback below to clear it from the review list.
@@ -105,6 +135,8 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
           {canLog && (
             <CallLogger
               leadId={lead.id}
+              leadName={lead.name}
+              undoable={activity.undoable}
               version={w.version}
               status={w.pipelineStatus}
               role={viewer.role}
@@ -116,10 +148,21 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
               This lead is closed. Ask an admin if it should be reopened.
             </p>
           )}
+          {emailSettings && (
+            <EmailComposer
+              leadId={lead.id}
+              leadName={lead.name}
+              initialDraft={draftForLead(lead, emailSettings.sender)}
+              recipients={recipientsFor(lead)}
+              settings={emailSettings}
+              lastEmail={lastEmail?.kind === "email" ? { at: lastEmail.at, to: lastEmail.to, by: lastEmail.by.name, subject: lastEmail.subject } : null}
+              now={now}
+            />
+          )}
           {canStatus && <StatusChanger key={`${w.pipelineStatus}-${w.version}`} leadId={lead.id} version={w.version} status={w.pipelineStatus} role={viewer.role} />}
           {canFollowUp && <FollowUpPanel leadId={lead.id} status={w.pipelineStatus} openFollowUp={activity.openFollowUp} />}
           {canNote && <NoteForm leadId={lead.id} canFeedback={can(viewer, "lead.addFeedback")} assigneeName={w.assignee?.name ?? null} />}
-          <Timeline entries={activity.entries} canVoid={can(viewer, "entries.void")} />
+          <Timeline entries={activity.entries} canVoid={can(viewer, "entries.void")} status={w.pipelineStatus} now={now} />
         </div>
         <div className={`${card} order-first p-4 lg:order-1`}>
           <LeadDetails lead={lead} />

@@ -23,6 +23,7 @@ const SECTION_ACCENT: Record<QueueSection, string> = {
   today: "text-amber-800",
   fresh: "text-slate-800",
   inProgress: "text-slate-800",
+  skipped: "text-slate-600",
   later: "text-slate-500",
 };
 

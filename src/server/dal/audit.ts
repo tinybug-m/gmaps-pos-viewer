@@ -12,7 +12,7 @@ import { auditLog, users } from "../db/schema";
 export interface AuditEntry {
   actorId: string | null;
   action: string;
-  entityType: "user" | "lead" | "import" | "call" | "note" | "session" | "ip";
+  entityType: "user" | "lead" | "import" | "call" | "note" | "email" | "session" | "ip";
   entityId?: string | null;
   before?: unknown;
   after?: unknown;
@@ -35,7 +35,7 @@ export async function writeAudit(db: DbOrTx, entry: AuditEntry | AuditEntry[]): 
   );
 }
 
-export const AUDIT_CATEGORIES = ["auth", "user", "lead", "import", "call", "note"] as const;
+export const AUDIT_CATEGORIES = ["auth", "user", "lead", "import", "call", "note", "email"] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
 export interface AuditRow {

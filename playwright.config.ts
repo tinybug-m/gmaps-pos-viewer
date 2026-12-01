@@ -34,6 +34,10 @@ export default defineConfig({
       BETTER_AUTH_URL: BASE,
       // Per-run secret: sessions from one run never work in the next.
       BETTER_AUTH_SECRET: randomBytes(32).toString("base64"),
+      // Never send real email from a test run: emails are recorded, not sent.
+      EMAIL_DELIVERY: "log",
+      GMAIL_USER: "",
+      GMAIL_APP_PASSWORD: "",
     },
   },
 });

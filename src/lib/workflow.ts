@@ -64,6 +64,68 @@ export const OUTCOME_LABEL: Record<CallOutcome, string> = {
   do_not_call: "Do not call",
 };
 
+/** One line under each outcome button, so nobody has to guess what a label means mid-call. */
+export const OUTCOME_HINT: Record<CallOutcome, string> = {
+  no_answer: "It rang out",
+  busy: "Line engaged",
+  voicemail: "Voicemail or left a message",
+  gatekeeper: "Staff wouldn't put me through",
+  callback_requested: "Asked us to call back",
+  interested: "Wants to hear more",
+  not_interested: "Said no for now",
+  wrong_number: "Number isn't this business",
+  do_not_call: "Asked never to be called",
+};
+
+/**
+ * Outcomes in the four groups the call panel shows, in screen order. The
+ * groups keep apart things that are easy to mix up: nobody answered,
+ * someone answered but it went nowhere, and the prospect said no. A skip is
+ * not an outcome at all (nobody was called), so it isn't here.
+ */
+export const OUTCOME_GROUPS = [
+  { key: "unanswered", label: "Unanswered", description: "Nobody picked up. The lead stays in your queue.", outcomes: ["no_answer", "busy", "voicemail"] },
+  { key: "positive", label: "Positive", description: "They want to talk.", outcomes: ["interested", "callback_requested"] },
+  { key: "unsuccessful", label: "Reached, no result", description: "Someone answered, but not the right person or business.", outcomes: ["gatekeeper", "wrong_number"] },
+  { key: "rejected", label: "Rejected", description: "The prospect said no.", outcomes: ["not_interested", "do_not_call"] },
+] as const satisfies readonly { key: string; label: string; description: string; outcomes: readonly CallOutcome[] }[];
+export type OutcomeGroup = (typeof OUTCOME_GROUPS)[number]["key"];
+
+/** Screen order; keys 1–9 follow it. */
+export const OUTCOME_ORDER: readonly CallOutcome[] = OUTCOME_GROUPS.flatMap((g) => g.outcomes);
+
+export const OUTCOME_GROUP_OF = Object.fromEntries(
+  OUTCOME_GROUPS.flatMap((g) => g.outcomes.map((o) => [o, g.key])),
+) as Record<CallOutcome, OutcomeGroup>;
+
+/**
+ * Outcomes saved with a single tap: nothing more to decide, and nothing
+ * closes. Anything else (a callback date, closing the lead, a lead parked as
+ * a callback that needs a new date) opens a short confirm step first.
+ */
+export function isQuickOutcome(outcome: CallOutcome, current: PipelineStatus): boolean {
+  if (OUTCOME_GROUP_OF[outcome] !== "unanswered" && outcome !== "gatekeeper") return false;
+  return !requiresFollowUp(outcome, suggestedStatus(outcome, current));
+}
+
+/** How long the person who logged a call (or a skip) can undo it outright, if nothing else happened on the lead since. */
+export const UNDO_WINDOW_MS = 15 * 60_000;
+/** How long callers can correct the outcome of their own calls. Admins can correct any call. */
+export const CORRECTION_WINDOW_MS = 7 * 24 * 60 * 60_000;
+
+/** Why a lead was passed over without calling. Skips are recorded, but they are not calls. */
+export const SKIP_REASONS = ["closed_now", "no_phone", "already_contacted", "duplicate", "not_a_fit", "other"] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
+export const SKIP_REASON_LABEL: Record<SkipReason, string> = {
+  closed_now: "Closed right now",
+  no_phone: "No usable phone number",
+  already_contacted: "Already in touch another way",
+  duplicate: "Duplicate of another lead",
+  not_a_fit: "Not a fit for us",
+  other: "Other reason",
+};
+
 /** Outcomes where nobody relevant was reached. Everything else counts as a connect. */
 const NON_CONNECT: ReadonlySet<CallOutcome> = new Set(["no_answer", "busy", "voicemail"]);
 

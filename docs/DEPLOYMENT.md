@@ -15,6 +15,9 @@ Add **Neon** from the Vercel project's **Storage** tab (Marketplace integration)
 | `DATABASE_URL` | Neon main branch | Synthetic-data branch (see below) | `.env.local` |
 | `BETTER_AUTH_SECRET` | Unique, at least 32 random chars | Different from production | Anything local |
 | `BETTER_AUTH_URL` | The production origin, e.g. `https://leads.example.com` | The preview origin | `http://localhost:3000` |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | The company mailbox and an App Password for it (Sensitive) | Leave unset, or a test mailbox | Leave unset |
+| `EMAIL_DELIVERY` | Unset (sends when the two above are set) | `off` or `log` | Unset (`log`: recorded, never sent) |
+| `OUTREACH_WEBSITE`, `OUTREACH_WHATSAPP` | The signature's website (default `https://chinvatbridge.com`) and WhatsApp number | Same | Optional |
 
 Secrets differ per environment, so a session cookie from one environment never works in another.
 
@@ -64,7 +67,8 @@ Known limits, accepted for now:
 - **Client IP comes from headers.** The app reads `x-real-ip`, then `x-forwarded-for` ([src/server/auth/login.ts](../src/server/auth/login.ts)). Vercel sets these itself, so they can be trusted there. Behind any other host or proxy, a client could forge them, which would defeat the per-IP limit and put false addresses in the audit log. The per-account lock still applies.
 - **4 MB request bodies.** `serverActions.bodySizeLimit` in [next.config.ts](../next.config.ts) is raised for lead imports, but Next applies it to every server action. Every action still requires a session, and inputs are validated with fixed limits (notes ≤ 5,000 characters, bulk actions ≤ 500 ids).
 - **Not every change is in the audit log.** Status changes are kept in `lead_status_changes`, calls in `call_logs` and notes in `lead_notes`, and the lead's history shows all of them. The audit log covers sign-in and security events, user management, imports, assignments, voids and archiving.
-- **No email-based password reset.** There's no email provider, so an admin resets passwords from **Users**.
+- **No email-based password reset.** Outgoing outreach email exists (below), but password resets still go through an admin, from **Users**.
+- **Outreach email uses a Gmail App Password.** It sends as the company mailbox over SMTP ([src/server/email/mailer.ts](../src/server/email/mailer.ts)), like the website does. The password lives only in server environment variables. Google Workspace admins can disable App Passwords; if that happens, the upgrade is OAuth 2.0 (a service account with domain-wide delegation, or a refresh token), which nodemailer supports with the same `sendMail` call. Each person can send at most `EMAIL_DAILY_LIMIT_PER_USER` emails a day (default 100).
 - **Failed sign-ins for unknown addresses** keep only the email domain in the audit log. For a real account, the account's email is recorded.
 - **Lead filtering runs in the browser** for admins and supervisors. That works up to roughly 5,000 leads; beyond that, move filters to SQL.
 
@@ -74,6 +78,7 @@ Known limits, accepted for now:
 - [ ] Set the preview-branch policy and enable Deployment Protection.
 - [ ] Rehearse the migrations on a Neon branch, then apply them to production.
 - [ ] Create the first admin.
+- [ ] To send outreach email: create an App Password for the company mailbox and set `GMAIL_USER` and `GMAIL_APP_PASSWORD` (Production only), plus `OUTREACH_WHATSAPP` if the signature should show it. Send one test email to yourself first.
 - [ ] Decide on the lead import (see [DATA-AND-PRIVACY.md](DATA-AND-PRIVACY.md)), and if yes, run it with a dry run first.
 - [ ] Push the `feat/team-lead-management` branch and deploy. Neither has been done.
 - [ ] Make the GitHub repository private (see [DATA-AND-PRIVACY.md](DATA-AND-PRIVACY.md)).

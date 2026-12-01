@@ -19,7 +19,7 @@ test("another caller's lead and unassigned leads are 404s, not 403s", async ({ p
   }
 });
 
-test("a routine call takes three interactions: open, outcome, save & next", async ({ page }) => {
+test("a routine call takes two interactions: open, then tap the outcome", async ({ page }) => {
   await page.goto("/queue");
   const first = state.leads.callerA[0];
   const before = await callCount(first);
@@ -27,8 +27,7 @@ test("a routine call takes three interactions: open, outcome, save & next", asyn
   await page.locator(`a[href="/leads/${first}"]`).first().click(); // 1
   await expect(page.getByRole("heading", { name: "Log a call" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await page.getByRole("button", { name: /^No answer/ }).click(); // 2
-  await page.getByRole("button", { name: "Save & next" }).click(); // 3
+  await page.getByRole("button", { name: /^No answer/ }).click(); // 2: saves and opens the next lead
 
   await expect(page).not.toHaveURL(new RegExp(first));
   await expect(page).toHaveURL(/\/leads\/[0-9a-f-]{36}$/);

@@ -23,6 +23,7 @@ const CATEGORY_LABEL: Record<(typeof AUDIT_CATEGORIES)[number], string> = {
   import: "Imports",
   call: "Calls",
   note: "Notes",
+  email: "Emails",
 };
 
 export default async function AuditPage(props: PageProps<"/admin/audit">) {
