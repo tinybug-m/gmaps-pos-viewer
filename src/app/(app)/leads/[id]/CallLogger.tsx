@@ -31,6 +31,7 @@ import {
 } from "@/lib/workflow";
 
 import { logCallAction, skipLeadAction, undoCallAction, undoSkipAction } from "./actions";
+import { clearCallTimer, formatElapsed, startCallTimer, timedSeconds, useCallTimer, useElapsed } from "./callTimer";
 import FollowUpPicker from "./FollowUpPicker";
 
 /**
@@ -40,12 +41,18 @@ import FollowUpPicker from "./FollowUpPicker";
  * - Outcomes sit in four coloured groups (unanswered, positive, reached but
  *   no result, rejected), each with a one-line hint. Keys 1–9 follow the
  *   screen order.
- * - Outcomes with nothing more to decide save on a single tap. Anything that
+ * - Outcomes with nothing more to decide save on a single tap. "Keep or
+ *   close" choices and callback times are one tap too. Anything that
  *   needs a date or closes the lead opens a short confirm step first.
  * - Notes are typed while talking and saved with whichever outcome is tapped.
  * - Every save can be undone: the undo bar (also Ctrl/⌘+Z) follows you to
  *   the next lead, and the panel keeps an Undo link while it's allowed.
  * - Skipping is not an outcome. It sits apart, below, and asks for a reason.
+ * - A call timer starts when the number is tapped (or on T); its length is
+ *   saved with the outcome.
+ * - After "Interested" it stays on the lead and offers the follow-up email,
+ *   while the conversation is fresh.
+ * - Keys: 1–9 outcome, C call, T timer, N/P next/previous lead.
  */
 
 type Undoable = { kind: "call" | "skip"; id: string; at: Date; label: string };
@@ -104,6 +111,7 @@ export default function CallLogger({
   role,
   nextLeadId,
   undoable,
+  canEmail = false,
 }: {
   leadId: string;
   leadName: string;
@@ -112,6 +120,8 @@ export default function CallLogger({
   role: Role;
   nextLeadId: string | null;
   undoable: Undoable | null;
+  /** Offer the outreach email straight after an "Interested" call. */
+  canEmail?: boolean;
 }) {
   const router = useRouter();
   const announce = useAnnounce();
@@ -120,35 +130,46 @@ export default function CallLogger({
   const skipNoteId = useId();
   const [step, setStep] = useState<CallOutcome | null>(null);
   const [chosenStatus, setChosenStatus] = useState<PipelineStatus>(status);
+  // A "keep or close" choice that still needs a callback time; null while the choices are showing.
+  const [choiceStatus, setChoiceStatus] = useState<PipelineStatus | null>(null);
   const [followUpAt, setFollowUpAt] = useState<Date | null>(null);
   const [notes, setNotes] = useState("");
   const [skipOpen, setSkipOpen] = useState(false);
   const [skipReason, setSkipReason] = useState<SkipReason | null>(null);
   const [skipNote, setSkipNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState<CallOutcome | "step" | "skip" | "undo" | null>(null);
+  // Which button is saving: an outcome, "step", "skip", "undo", "preset:<i>" or "choice:<status>".
+  const [saving, setSaving] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [advance, setAdvance] = useAdvancePreference();
+  const [emailPrompt, setEmailPrompt] = useState(false);
+  const timerStartedAt = useCallTimer(leadId);
+  const elapsed = useElapsed(timerStartedAt);
 
   const busy = pending || saving !== null;
-  const goesNext = advance && nextLeadId !== null;
+  // An interested call stays on the lead to offer the email, so it never moves on by itself.
+  const offersEmail = (o: CallOutcome | null) => o === "interested" && canEmail;
+  const goesNext = advance && nextLeadId !== null && !offersEmail(step);
   // After a refresh the lead may have moved on; fall back to its current status instead of submitting one no longer offered.
   const allowedStatuses = PIPELINE_STATUSES.filter((s) => checkTransition(status, s, role).ok);
   const newStatus = allowedStatuses.includes(chosenStatus) ? chosenStatus : status;
   const needsDate = step !== null && requiresFollowUp(step, newStatus);
   const canSaveStep = step !== null && (!needsDate || followUpAt !== null) && !busy;
   const choices = step ? choicesFor(step, status)?.filter((c) => allowedStatuses.includes(c.status)) : null;
+  const choosing = !!choices && choices.length > 1 && choiceStatus === null;
 
   function reset() {
     setStep(null);
     setNotes("");
     setFollowUpAt(null);
     setChosenStatus(status);
+    setChoiceStatus(null);
   }
 
-  function save(outcome: CallOutcome, toStatus: PipelineStatus, followUp: Date | null, marker: CallOutcome | "step") {
+  function save(outcome: CallOutcome, toStatus: PipelineStatus, followUp: Date | null, marker: string) {
     setError(null);
     setSaving(marker);
+    const durationSec = timedSeconds(timerStartedAt);
     startTransition(async () => {
       const result = await logCallAction({
         leadId,
@@ -156,6 +177,7 @@ export default function CallLogger({
         newStatus: toStatus,
         notes: notes.trim() || undefined,
         followUpAt: followUp ?? undefined,
+        durationSec,
         version,
       });
       setSaving(null);
@@ -166,7 +188,11 @@ export default function CallLogger({
         return;
       }
       announce({ kind: "call", id: result.callId, leadId, leadName, label: OUTCOME_LABEL[outcome] });
-      if (goesNext) router.push(`/leads/${nextLeadId}`);
+      clearCallTimer();
+      if (offersEmail(outcome)) {
+        reset();
+        setEmailPrompt(true);
+      } else if (advance && nextLeadId) router.push(`/leads/${nextLeadId}`);
       else reset();
     });
   }
@@ -182,7 +208,26 @@ export default function CallLogger({
     }
     setStep(outcome);
     setChosenStatus(suggested);
+    setChoiceStatus(null);
     setFollowUpAt(null);
+  }
+
+  /** One tap on "keep" or "close" saves, unless keeping it still needs a callback time. */
+  function choose(to: PipelineStatus) {
+    if (!step || busy) return;
+    setChosenStatus(to);
+    if (!isTerminal(to) && requiresFollowUp(step, to)) {
+      setChoiceStatus(to);
+      setFollowUpAt(null);
+      return;
+    }
+    save(step, to, null, `choice:${to}`);
+  }
+
+  /** A quick callback time is the last decision, so tapping it saves. */
+  function savePreset(at: Date) {
+    if (!step || busy) return;
+    save(step, newStatus, at, "preset");
   }
 
   function saveStep() {
@@ -203,6 +248,7 @@ export default function CallLogger({
         return;
       }
       announce({ kind: "skip", id: result.skipId, leadId, leadName, label: `Skipped: ${SKIP_REASON_LABEL[skipReason]}` });
+      clearCallTimer();
       if (nextLeadId) router.push(`/leads/${nextLeadId}`);
       else {
         setSkipOpen(false);
@@ -228,7 +274,7 @@ export default function CallLogger({
       const target = e.target as HTMLElement;
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         // Inside another form (a note, a correction) the shortcut belongs to that form.
-        if (target.closest("form") || !step) return;
+        if (target.closest("form") || !step || choosing) return;
         e.preventDefault();
         saveStep();
         return;
@@ -240,6 +286,21 @@ export default function CallLogger({
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || target.closest("input, textarea, select, [contenteditable], dialog")) return;
+      const k = e.key.toLowerCase();
+      if (k === "c") {
+        document.querySelector<HTMLAnchorElement>("a[data-dial]")?.click();
+        return;
+      }
+      if (k === "t") {
+        if (timerStartedAt === null) startCallTimer(leadId);
+        else clearCallTimer();
+        return;
+      }
+      if (k === "n" || k === "p") {
+        // Same links as the header buttons, so the "log or skip first" guard still applies.
+        document.querySelector<HTMLAnchorElement>(`a[data-queue="${k === "n" ? "next" : "prev"}"]`)?.click();
+        return;
+      }
       if (step || skipOpen) return;
       const n = Number(e.key);
       if (Number.isInteger(n) && n >= 1 && n <= OUTCOME_ORDER.length) pick(OUTCOME_ORDER[n - 1]);
@@ -249,9 +310,9 @@ export default function CallLogger({
   });
 
   return (
-    <section className={`${card} flex flex-col gap-4 p-4`} aria-labelledby="log-call-heading">
+    <section id="log-call" className={`${card} @container flex scroll-mt-4 flex-col gap-4 p-4 sm:p-5`} aria-labelledby="log-call-heading">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="log-call-heading" className="text-sm font-semibold text-slate-800">
+        <h2 id="log-call-heading" className="text-base font-semibold text-slate-900">
           Log a call
         </h2>
         {undoable && (
@@ -263,6 +324,51 @@ export default function CallLogger({
           </p>
         )}
       </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2 text-sm" data-testid="call-timer">
+        {timerStartedAt !== null ? (
+          <>
+            <span className="inline-flex items-center gap-2 font-medium text-slate-800">
+              <span className="h-2 w-2 rounded-full bg-emerald-600 motion-safe:animate-pulse" aria-hidden />
+              On the call
+              <span className="tabular-nums" aria-hidden>
+                {formatElapsed(elapsed)}
+              </span>
+            </span>
+            <button type="button" onClick={clearCallTimer} className="text-xs font-medium text-slate-600 underline hover:text-slate-900">
+              Reset timer
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="text-slate-600">The call timer starts when you tap the number.</span>
+            <button type="button" onClick={() => startCallTimer(leadId)} className="text-xs font-medium text-slate-700 underline hover:text-slate-900">
+              Start timer
+            </button>
+          </>
+        )}
+      </div>
+
+      {emailPrompt && (
+        <div role="status" className="flex flex-col gap-3 rounded-md border border-emerald-300 bg-emerald-50 p-3">
+          <p className="text-sm text-emerald-950">
+            <strong className="font-semibold">Saved as interested.</strong> Send them the offer email while the call is fresh?
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={buttonPrimary} onClick={() => window.dispatchEvent(new Event("lead:write-email"))}>
+              Write email
+            </button>
+            {nextLeadId && (
+              <button type="button" className={buttonSecondary} onClick={() => router.push(`/leads/${nextLeadId}`)}>
+                Go to next lead
+              </button>
+            )}
+            <button type="button" className="px-2 text-sm font-medium text-slate-600 hover:text-slate-900" onClick={() => setEmailPrompt(false)}>
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-col gap-1">
         <label htmlFor={notesId} className={label}>
@@ -282,18 +388,21 @@ export default function CallLogger({
       {step === null ? (
         <div className="flex flex-col gap-3">
           <p className="text-xs text-slate-600">
-            Tap what happened. Outcomes without <span aria-hidden>›</span>
-            <span className="sr-only">an arrow</span> save straight away; every save can be undone.
+            Tap what happened. Most outcomes save on one tap; ones marked <span aria-hidden>›</span>
+            <span className="sr-only">with an arrow</span> ask one more question. You can undo any save.
           </p>
           {OUTCOME_GROUPS.map((group) => {
             const tone = GROUP_TONE[group.key];
             return (
               <fieldset key={group.key} className="flex flex-col gap-1.5">
-                <legend className="mb-1.5 text-xs">
-                  <span className={`font-semibold uppercase tracking-wide ${tone.legend}`}>{group.label}</span>
-                  <span className="text-slate-600"> · {group.description}</span>
+                <legend className="mb-1.5 flex flex-wrap items-center gap-x-2 text-xs">
+                  <span className={`inline-flex items-center gap-1.5 font-semibold ${tone.legend}`}>
+                    <span className={`h-2 w-2 rounded-full ${tone.dot}`} aria-hidden />
+                    {group.label}
+                  </span>
+                  <span className="text-slate-500">{group.description}</span>
                 </legend>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
                   {group.outcomes.map((o) => {
                     const key = OUTCOME_ORDER.indexOf(o) + 1;
                     const quick = isQuickOutcome(o, status);
@@ -305,7 +414,7 @@ export default function CallLogger({
                         disabled={busy}
                         aria-keyshortcuts={String(key)}
                         aria-describedby={`${o}-hint`}
-                        className={`group flex min-h-14 items-start gap-2 rounded-md border px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 disabled:cursor-wait disabled:opacity-70 ${tone.button}`}
+                        className={`group flex min-h-14 items-start gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 disabled:cursor-wait disabled:opacity-70 ${tone.button}`}
                       >
                         <kbd className="mt-0.5 rounded border border-current/30 px-1 text-[11px] leading-4 opacity-80" aria-hidden>
                           {key}
@@ -344,38 +453,53 @@ export default function CallLogger({
             </button>
           </div>
 
-          {choices && choices.length > 1 && (
+          {choosing ? (
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-sm font-medium text-slate-700">What now?</legend>
+              <legend className="mb-2 text-sm font-medium text-slate-700">
+                What now? <span className="font-normal text-slate-600">Tap one to save{goesNext ? " and open the next lead" : ""}.</span>
+              </legend>
               <div className="grid gap-2 sm:grid-cols-2">
-                {choices.map((c) => (
-                  <label
+                {choices!.map((c) => (
+                  <button
                     key={c.status}
-                    className={`flex cursor-pointer flex-col rounded-md border px-3 py-2 text-sm has-[:checked]:border-slate-800 has-[:checked]:ring-1 has-[:checked]:ring-slate-800 ${
-                      isTerminal(c.status) ? "border-rose-200" : "border-slate-300"
+                    type="button"
+                    onClick={() => choose(c.status)}
+                    disabled={busy}
+                    className={`flex min-h-14 flex-col rounded-md border px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 disabled:cursor-wait disabled:opacity-70 ${
+                      isTerminal(c.status) ? "border-rose-300 bg-rose-50 text-rose-900 hover:bg-rose-100" : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
-                    <span className="flex items-center gap-2 font-medium text-slate-800">
-                      <input type="radio" name="call-choice" checked={newStatus === c.status} onChange={() => setChosenStatus(c.status)} />
-                      {c.title}
-                    </span>
-                    <span className="pl-5 text-xs text-slate-600">{c.hint}</span>
-                  </label>
+                    <span className="font-semibold">{saving === `choice:${c.status}` ? "Saving…" : c.title}</span>
+                    <span className="text-xs opacity-80">{c.hint}</span>
+                  </button>
                 ))}
               </div>
             </fieldset>
-          )}
-
-          <p className={`text-sm ${isTerminal(newStatus) && newStatus !== status ? "font-medium text-rose-800" : "text-slate-700"}`}>
-            {consequence(status, newStatus)}
-          </p>
-
-          {!isTerminal(newStatus) && (
+          ) : (
             <>
-              {needsDate && step !== "callback_requested" && (
-                <p className="text-sm text-slate-700">This lead is waiting for a callback, so it needs a new time to try again.</p>
+              <p className={`text-sm ${isTerminal(newStatus) && newStatus !== status ? "font-medium text-rose-800" : "text-slate-700"}`}>
+                {consequence(status, newStatus)}
+              </p>
+
+              {!isTerminal(newStatus) && (
+                <>
+                  {needsDate && step !== "callback_requested" && (
+                    <p className="text-sm text-slate-700">This lead is waiting for a callback, so it needs a new time to try again.</p>
+                  )}
+                  {needsDate ? (
+                    <FollowUpPicker
+                      value={followUpAt}
+                      onChange={setFollowUpAt}
+                      required
+                      disabled={busy}
+                      onPreset={savePreset}
+                      legend={saving === "preset" ? "Saving…" : `When should you call back? Tap a time to save${goesNext ? " and open the next lead" : ""}.`}
+                    />
+                  ) : (
+                    <FollowUpPicker value={followUpAt} onChange={setFollowUpAt} />
+                  )}
+                </>
               )}
-              <FollowUpPicker value={followUpAt} onChange={setFollowUpAt} required={needsDate} />
             </>
           )}
 
@@ -385,7 +509,15 @@ export default function CallLogger({
               <label htmlFor={statusId} className={label}>
                 Lead status after this call
               </label>
-              <select id={statusId} className={input} value={newStatus} onChange={(e) => setChosenStatus(e.target.value as PipelineStatus)}>
+              <select
+                id={statusId}
+                className={input}
+                value={newStatus}
+                onChange={(e) => {
+                  setChosenStatus(e.target.value as PipelineStatus);
+                  setChoiceStatus(e.target.value as PipelineStatus);
+                }}
+              >
                 {allowedStatuses.map((s) => (
                   <option key={s} value={s}>
                     {PIPELINE_LABEL[s]}
@@ -397,23 +529,25 @@ export default function CallLogger({
           </details>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={
-                newStatus === "do_not_call" && status !== "do_not_call"
-                  ? "inline-flex items-center justify-center rounded-md bg-rose-800 px-3 py-2 text-sm font-medium text-white hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-800 disabled:cursor-not-allowed disabled:opacity-60"
-                  : buttonPrimary
-              }
-              disabled={!canSaveStep}
-              onClick={saveStep}
-            >
-              {saving === "step" ? "Saving…" : `Save${newStatus === "do_not_call" && status !== "do_not_call" ? ": do not call" : ""}${goesNext ? " & next" : ""}`}
-            </button>
+            {!choosing && (
+              <button
+                type="button"
+                className={
+                  newStatus === "do_not_call" && status !== "do_not_call"
+                    ? "inline-flex items-center justify-center rounded-md bg-rose-800 px-3 py-2 text-sm font-medium text-white hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    : buttonPrimary
+                }
+                disabled={!canSaveStep}
+                onClick={saveStep}
+              >
+                {saving === "step" ? "Saving…" : `Save${newStatus === "do_not_call" && status !== "do_not_call" ? ": do not call" : ""}${goesNext ? " & next" : ""}`}
+              </button>
+            )}
             <button type="button" className={buttonSecondary} onClick={() => setStep(null)} disabled={busy}>
               Cancel
             </button>
             <span className="text-xs text-slate-500">
-              {needsDate && !followUpAt ? "Pick a follow-up time to save." : "Ctrl+Enter saves · Esc cancels"}
+              {choosing ? "Esc goes back" : needsDate && !followUpAt ? "Tap a time above, or pick your own and save." : "Ctrl+Enter saves · Esc cancels"}
             </span>
           </div>
         </div>
@@ -421,17 +555,17 @@ export default function CallLogger({
 
       <FormMessage error={error} />
 
-      {nextLeadId && (
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={advance} onChange={(e) => setAdvance(e.target.checked)} />
-          Open the next lead after saving
-        </label>
-      )}
-
-      <div className="border-t border-dashed border-slate-300 pt-3">
+      <div className="border-t border-slate-200 pt-3">
         {!skipOpen ? (
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-slate-600">Not calling this lead now?</span>
+            {nextLeadId ? (
+              <label className="flex items-center gap-2 text-slate-700">
+                <input type="checkbox" checked={advance} onChange={(e) => setAdvance(e.target.checked)} className="h-4 w-4 accent-slate-800" />
+                Open the next lead after saving
+              </label>
+            ) : (
+              <span className="text-slate-600">Not calling this lead now?</span>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -485,6 +619,26 @@ export default function CallLogger({
           </div>
         )}
       </div>
+
+      <p className="hidden flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500 lg:flex" aria-label="Keyboard shortcuts">
+        <span>
+          <kbd className={kbd}>1</kbd>–<kbd className={kbd}>9</kbd> outcome
+        </span>
+        <span>
+          <kbd className={kbd}>C</kbd> call
+        </span>
+        <span>
+          <kbd className={kbd}>T</kbd> timer
+        </span>
+        <span>
+          <kbd className={kbd}>N</kbd> next lead
+        </span>
+        <span>
+          <kbd className={kbd}>P</kbd> previous
+        </span>
+      </p>
     </section>
   );
 }
+
+const kbd = "rounded border border-slate-300 bg-white px-1 font-sans text-[11px] text-slate-700";

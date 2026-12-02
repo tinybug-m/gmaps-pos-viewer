@@ -33,3 +33,14 @@ test("a routine call takes two interactions: open, then tap the outcome", async 
   await expect(page).toHaveURL(/\/leads\/[0-9a-f-]{36}$/);
   expect(await callCount(first)).toBe(before + 1);
 });
+
+test("the call brief puts the number, who to ask for and the pitch next to the call panel", async ({ page }) => {
+  await page.goto(`/leads/${state.leads.callerA[0]}`);
+  const brief = page.getByRole("region", { name: "Call brief" });
+  await expect(brief.getByRole("link", { name: "Call +44 20 7946 0100" })).toHaveAttribute("href", "tel:+442079460100");
+  await expect(brief.getByText("Dana Price, the owner")).toBeVisible();
+  await expect(brief.getByText(/Lead with the missing search description/)).toBeVisible();
+  await expect(brief.getByText("Rated 4.7 from 128 Google reviews")).toBeVisible();
+  await expect(brief.getByText("There's no description for Google to show under your listing", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Log a call" })).toBeVisible();
+});

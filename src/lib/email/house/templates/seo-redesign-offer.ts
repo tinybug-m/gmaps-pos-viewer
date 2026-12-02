@@ -21,15 +21,14 @@ export const seoRedesignOffer: EmailDoc = {
       text(
         "intro-text",
         "Hi [First Name],",
-        "I'm [Your name] from Chinvat Bridge. I had a look at [Business Name]'s website and noticed a few things we think could be improved: [Insert problems].",
+        "I'm [Your name] from Chinvat Bridge. I had a look at [Business Name]'s website and spotted a few opportunities to improve: [Insert problems].",
         [
-          { text: "We're a small startup helping businesses get more out of their online presence, and right now we're offering " },
-          { text: "an SEO package that includes a FREE full website redesign", bold: true },
-          { text: "." },
+          { text: "We're currently offering " },
+          { text: "an SEO package with a FREE full website redesign", bold: true },
+          { text: ", including a modern website, technical SEO improvements and ongoing work to help more customers in [City] find you on Google." },
         ],
-        "That means a fresh, modern website for [Business Name], plus the technical SEO fixes and ongoing SEO work that help more customers in [City] find you on Google.",
         [
-          { text: "Would you be up for hearing more? Just reply " },
+          { text: "Interested? Just reply " },
           { text: '"yes"', bold: true },
           { text: " and we'll take it from there — no pressure!" },
         ],
@@ -38,7 +37,7 @@ export const seoRedesignOffer: EmailDoc = {
     {
       id: "closing",
       kind: "closing",
-      paragraphs: [r("And if someone else looks after the website, feel free to pass this on to them.")],
+      paragraphs: [r("If someone else handles your website, feel free to pass this on.")],
       signOff: "Cheers,",
       name: "[Your name]",
       company: "Chinvat Bridge",

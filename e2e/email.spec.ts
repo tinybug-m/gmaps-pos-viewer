@@ -19,7 +19,7 @@ test("a caller writes, reviews and sends the outreach email, and it lands in the
 
   // Filled in from the lead, in the house template.
   await expect(dialog.getByLabel("Subject")).toHaveValue(/^A free website redesign for E2E Plumbing \d$/);
-  await expect(dialog.getByLabel("Message")).toHaveValue(/\*\*an SEO package that includes a FREE full website redesign\*\*/);
+  await expect(dialog.getByLabel("Message")).toHaveValue(/\*\*an SEO package with a FREE full website redesign\*\*/);
   await expect(dialog.getByLabel("Message")).toHaveValue(/there's no description for Google to show/);
   const preview = dialog.frameLocator('iframe[title="Email preview"]');
   await expect(preview.locator("strong", { hasText: "FREE full website redesign" })).toBeVisible();

@@ -90,16 +90,40 @@ const SEVERITY_ORDER = { crawl: 0, critical: 1, important: 2, optimization: 3 } 
 
 /** Up to three findings joined into one clause ("a, b and c"), or null when there's nothing worth saying. */
 export function problemsSentence(lead: Pick<Lead, "issues" | "websiteIssue">): string | null {
-  const curated = lead.websiteIssue?.trim().replace(/\.$/, "");
-  if (curated) return curated.charAt(0).toLowerCase() + curated.slice(1);
+  const curated = curatedProblem(lead.websiteIssue);
+  if (curated) return curated;
+  const phrases = plainProblems(lead);
+  if (!phrases.length) return null;
+  return phrases.length === 1 ? phrases[0] : `${phrases.slice(0, -1).join(", ")} and ${phrases.at(-1)}`;
+}
+
+// Verdict codes from the enriched export. A weak site says nothing specific, so the scan findings speak instead.
+const VERDICT_PROBLEM: Record<string, string | null> = {
+  DEAD_WEBSITE: "the website didn't load when I tried to visit it",
+  WEAK_WEBSITE: null,
+};
+
+/**
+ * A hand-written verdict, as a clause ("outdated design and no online
+ * booking"). Verdict codes like WEAK_WEBSITE are translated, or dropped
+ * when they say nothing specific.
+ */
+export function curatedProblem(websiteIssue: string | null): string | null {
+  const text = websiteIssue?.trim().replace(/\.$/, "");
+  if (!text) return null;
+  if (/^[A-Z][A-Z0-9_]*$/.test(text)) return VERDICT_PROBLEM[text] ?? null;
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** The most serious scan findings in an owner's words, worst first, without repeats. */
+export function plainProblems(lead: Pick<Lead, "issues">, max = 3): string[] {
   const phrases: string[] = [];
   for (const issue of [...lead.issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])) {
     const phrase = PLAIN_PROBLEM[issueTemplateLabel(issue.text)];
     if (phrase && !phrases.includes(phrase)) phrases.push(phrase);
-    if (phrases.length === 3) break;
+    if (phrases.length === max) break;
   }
-  if (!phrases.length) return null;
-  return phrases.length === 1 ? phrases[0] : `${phrases.slice(0, -1).join(", ")} and ${phrases.at(-1)}`;
+  return phrases;
 }
 
 /** A first name to greet, if the decision maker's name looks like a person's. */
@@ -144,9 +168,9 @@ export function draftForLead(lead: LeadFacts, sender: OutreachSender): OutreachD
   };
   const paragraphs = introParagraphs(seoRedesignOffer).map(richToText);
   if (lead.status === "NO_WEBSITE" || !lead.websiteUrl) {
-    // No website to critique: say so instead, and offer a new site rather than a "fresh" one.
+    // No website to critique: say so instead, and offer a "professional" site rather than a "modern" one.
     paragraphs[1] = `I'm [Your name] from Chinvat Bridge. I came across [Business Name] on Google Maps and noticed you don't have a website yet, so customers searching online may not be finding you.`;
-    paragraphs[3] = paragraphs[3].replace("a fresh, modern website", "a professional website");
+    paragraphs[2] = paragraphs[2].replace("a modern website", "a professional website");
   }
   const closing = closingOf(seoRedesignOffer);
   return {

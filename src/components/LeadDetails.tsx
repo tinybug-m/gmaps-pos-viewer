@@ -5,10 +5,15 @@ import SourceBadge from "@/components/SourceBadge";
 import StatusBadge from "@/components/StatusBadge";
 import type { Lead, LeadContactPerson, LeadOutreach } from "@/types/lead";
 
-/** Everything known about a business: contact links, outreach notes and SEO findings. Used by the drawer and the lead page. */
-export default function LeadDetails({ lead }: { lead: Omit<Lead, "searchText"> }) {
+/**
+ * Everything known about a business: contact links, outreach notes and SEO
+ * findings. Used by the drawer and the lead page. The lead page shows the
+ * links and outreach notes in its call brief, so it passes `withOutreach={false}`.
+ */
+export default function LeadDetails({ lead, withOutreach = true }: { lead: Omit<Lead, "searchText">; withOutreach?: boolean }) {
   return (
     <div className="flex flex-col gap-6">
+    {withOutreach && (
     <div className="flex flex-wrap gap-2">
       {lead.outreach?.phone && (
         <a
@@ -55,21 +60,22 @@ export default function LeadDetails({ lead }: { lead: Omit<Lead, "searchText"> }
         </a>
       )}
     </div>
+    )}
 
-    {lead.outreach && <OutreachSection outreach={lead.outreach} />}
+    {withOutreach && lead.outreach && <OutreachSection outreach={lead.outreach} />}
 
     <dl className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4">
-      <Detail label="SEO Score" value={lead.seoScore === null ? "Not applicable" : `${lead.seoScore} / 100`} />
-      <Detail label="SEO Status" value={<StatusBadge status={lead.status} />} />
-      <Detail label="Lead Priority" value={<PriorityBadge priority={lead.priority} />} />
-      <Detail label="Lead Source" value={<SourceBadge source={lead.source} />} />
+      <Detail label="SEO score" value={lead.seoScore === null ? "Not applicable" : `${lead.seoScore} / 100`} />
+      <Detail label="SEO status" value={<StatusBadge status={lead.status} />} />
+      <Detail label="Lead priority" value={<PriorityBadge priority={lead.priority} />} />
+      <Detail label="Lead source" value={<SourceBadge source={lead.source} />} />
       {lead.websiteScore !== null && (
-        <Detail label="Website Score" value={`${lead.websiteScore} / 100`} />
+        <Detail label="Website score" value={`${lead.websiteScore} / 100`} />
       )}
-      {lead.websiteIssue && <Detail label="Website Verdict" value={humanize(lead.websiteIssue)} />}
+      {lead.websiteIssue && <Detail label="Website verdict" value={humanize(lead.websiteIssue)} />}
       {lead.rating !== null && (
         <Detail
-          label="Google Rating"
+          label="Google rating"
           value={
             <>
               <span className="text-amber-500" aria-hidden>
@@ -81,10 +87,10 @@ export default function LeadDetails({ lead }: { lead: Omit<Lead, "searchText"> }
         />
       )}
       {lead.reviewCount !== null ? (
-        <Detail label="Google Reviews" value={lead.reviewCount.toLocaleString()} />
+        <Detail label="Google reviews" value={lead.reviewCount.toLocaleString()} />
       ) : (
         <Detail
-          label="Page Response Time"
+          label="Page response time"
           value={lead.responseMs ? `${lead.responseMs.toLocaleString()} ms` : "Not measured"}
         />
       )}
@@ -133,7 +139,7 @@ function OutreachSection({ outreach }: { outreach: LeadOutreach }) {
   ];
   // A legal-form note mentioning TPS means "check before you dial", so give it
   // the same callout weight as the crawl-failure notice.
-  const legalNeedsCheck = outreach.legalForm !== null && /\bTPS\b|not checked/i.test(outreach.legalForm);
+  const legalNeedsCheck = legalFormNeedsCheck(outreach);
 
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-slate-200 p-4">
@@ -148,7 +154,7 @@ function OutreachSection({ outreach }: { outreach: LeadOutreach }) {
 
       {outreach.pitchAngle && (
         <div className="rounded-md bg-slate-50 px-3.5 py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Pitch angle</p>
+          <p className="text-xs font-medium text-slate-500">Pitch angle</p>
           <p className="mt-1 text-sm text-slate-800">{outreach.pitchAngle}</p>
         </div>
       )}
@@ -219,7 +225,12 @@ function OutreachSection({ outreach }: { outreach: LeadOutreach }) {
   );
 }
 
-function PersonRow({ person, isDecisionMaker }: { person: LeadContactPerson; isDecisionMaker: boolean }) {
+/** A legal-form note mentioning TPS means "check before you dial". */
+export function legalFormNeedsCheck(outreach: LeadOutreach): boolean {
+  return outreach.legalForm !== null && /\bTPS\b|not checked/i.test(outreach.legalForm);
+}
+
+export function PersonRow({ person, isDecisionMaker }: { person: LeadContactPerson; isDecisionMaker: boolean }) {
   return (
     <li>
       <span className="font-medium text-slate-800">{person.name}</span>
@@ -238,7 +249,7 @@ function PersonRow({ person, isDecisionMaker }: { person: LeadContactPerson; isD
   );
 }
 
-function PhoneIcon() {
+export function PhoneIcon() {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-3.5 w-3.5" aria-hidden>
       <path
@@ -253,13 +264,13 @@ function PhoneIcon() {
 function Detail({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
+      <dt className="text-xs font-medium text-slate-500">{label}</dt>
       <dd className="mt-1 text-sm text-slate-800">{value}</dd>
     </div>
   );
 }
 
-function ExternalIcon() {
+export function ExternalIcon() {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-3.5 w-3.5">
       <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H18m0 0v4.5M18 6l-8 8M6 10.5V18h7.5" />

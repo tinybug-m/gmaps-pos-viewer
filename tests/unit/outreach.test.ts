@@ -47,14 +47,13 @@ describe("the outreach template", () => {
     expect(closing(seoRedesignOffer)).toMatchObject({
       signOff: "Cheers,",
       company: "Chinvat Bridge",
-      paragraphs: (closing(homepageRedesign) as { paragraphs: unknown }).paragraphs,
       postscript: (closing(homepageRedesign) as { postscript: unknown }).postscript,
     });
   });
 
   it("leads with the offer in bold: an SEO package with a FREE full website redesign", () => {
     const html = renderOutreach(draftForLead(lead(crawledPoor), sender), sender).html;
-    expect(html).toMatch(/<strong[^>]*>an SEO package that includes a FREE full website redesign<\/strong>/);
+    expect(html).toMatch(/<strong[^>]*>an SEO package with a FREE full website redesign<\/strong>/);
     expect(html).toContain(MARK);
   });
 });
@@ -67,7 +66,7 @@ describe("draftForLead", () => {
     expect(d.message).toMatch(/^Hi Jordan,\n\nI'm Sam from Chinvat Bridge\. I had a look at Acme Plumbing & Heating's website/);
     expect(d.message).toContain("the homepage has no page title for Google to show, there's no description for Google to show under your listing and");
     expect(d.message).toContain("customers in Testford");
-    expect(d.message).toContain("**an SEO package that includes a FREE full website redesign**");
+    expect(d.message).toContain("**an SEO package with a FREE full website redesign**");
     expect(leftoverPlaceholders(d)).toEqual([]);
   });
 
@@ -75,7 +74,7 @@ describe("draftForLead", () => {
     const d = draftForLead(lead(noWebsite), sender);
     expect(d.message).toMatch(/^Hi there,/);
     expect(d.message).toContain("noticed you don't have a website yet");
-    expect(d.message).toContain("a professional website for Delta Dental");
+    expect(d.message).toContain("including a professional website, technical SEO");
     expect(d.to).toBe("");
   });
 
@@ -90,6 +89,10 @@ describe("draftForLead", () => {
 
   it("prefers the researcher's own words about the website", () => {
     expect(problemsSentence({ issues: [], websiteIssue: "Outdated design and no online booking." })).toBe("outdated design and no online booking");
+    // Real exports carry verdict codes, which must never reach a draft as-is.
+    expect(problemsSentence({ issues: [], websiteIssue: "DEAD_WEBSITE" })).toBe("the website didn't load when I tried to visit it");
+    expect(problemsSentence({ issues: [], websiteIssue: "WEAK_WEBSITE" })).toBeNull();
+    expect(problemsSentence({ issues: [], websiteIssue: "SOMETHING_NEW" })).toBeNull();
   });
 });
 

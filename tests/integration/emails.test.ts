@@ -59,7 +59,7 @@ describeDb("sending email to a lead", () => {
     to: "Owner@Prospect.example.com",
     subject: "A free website redesign for Example Plumbing",
     message: "Hi there,\n\nWe're offering **an SEO package that includes a FREE full website redesign**.",
-    closing: "And if someone else looks after the website, feel free to pass this on to them.",
+    closing: "If someone else handles your website, feel free to pass this on.",
     postscript: "If it's not for you, just let me know.",
     ...over,
   });

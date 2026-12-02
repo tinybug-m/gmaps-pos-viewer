@@ -89,7 +89,7 @@ export function RecentActionProvider({ children }: { children: React.ReactNode }
   return (
     <RecentActionContext.Provider value={announce}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4" aria-live="polite" role="status">
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+var(--call-bar-h,0px))] z-50 transition-[bottom] lg:bottom-4 flex justify-center px-4" aria-live="polite" role="status">
         {entry && (
           <div
             className="pointer-events-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg"

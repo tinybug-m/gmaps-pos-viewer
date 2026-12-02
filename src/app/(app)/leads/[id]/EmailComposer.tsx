@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 
 import { buttonPrimary, buttonSecondary, card, input, label } from "@/components/ui/styles";
 import { leftoverPlaceholders, renderOutreach, type OutreachDraft, type OutreachSender, type Recipient } from "@/lib/email/outreach";
@@ -83,6 +83,14 @@ export default function EmailComposer({
     setIsOpen(true);
     dialogRef.current?.showModal();
   }
+
+  // The call panel asks for the email right after an "Interested" call.
+  useEffect(() => {
+    if (disabled) return;
+    const onRequest = () => open();
+    window.addEventListener("lead:write-email", onRequest);
+    return () => window.removeEventListener("lead:write-email", onRequest);
+  });
 
   function close() {
     if (sending) return;
