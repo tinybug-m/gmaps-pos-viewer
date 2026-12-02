@@ -16,31 +16,49 @@ function toLocalInput(date: Date): string {
 /**
  * Quick picks plus a custom date and time. Presets are worked out at click
  * time, so a page left open for an hour still books "in 2 hours" correctly.
+ * With `onPreset`, a quick pick is the whole decision: it's handed straight
+ * to the caller (to save) instead of only filling in the value.
  */
 export default function FollowUpPicker({
   value,
   onChange,
   required = false,
   disabled = false,
+  onPreset,
+  legend,
 }: {
   value: Date | null;
   onChange: (date: Date | null) => void;
   required?: boolean;
   disabled?: boolean;
+  onPreset?: (at: Date) => void;
+  legend?: string;
 }) {
   const customId = useId();
   return (
     <fieldset className="flex flex-col gap-2" disabled={disabled}>
       <legend className="text-sm font-medium text-slate-700">
-        Follow-up {required ? <span className="text-red-700">(required)</span> : <span className="font-normal text-slate-500">(optional)</span>}
+        {legend ?? (
+          <>
+            Follow-up {required ? <span className="text-red-700">(required)</span> : <span className="font-normal text-slate-500">(optional)</span>}
+          </>
+        )}
       </legend>
-      <div className="flex flex-wrap gap-2">
+      <div className={onPreset ? "grid grid-cols-1 gap-2 sm:grid-cols-3" : "flex flex-wrap gap-2"}>
         {PRESET_LABELS.map((label, i) => (
           <button
             key={label}
             type="button"
-            onClick={() => onChange(followUpPresets(new Date())[i].at)}
-            className="rounded-full border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            onClick={() => {
+              const at = followUpPresets(new Date())[i].at;
+              if (onPreset) onPreset(at);
+              else onChange(at);
+            }}
+            className={
+              onPreset
+                ? "min-h-11 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800"
+                : "rounded-full border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            }
           >
             {label}
           </button>

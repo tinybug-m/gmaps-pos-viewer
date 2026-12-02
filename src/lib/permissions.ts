@@ -32,7 +32,8 @@ export type Capability =
   | "lead.reopen"
   | "lead.addNote"
   | "lead.addFeedback"
-  | "lead.manageFollowUp";
+  | "lead.manageFollowUp"
+  | "lead.sendEmail";
 
 const GLOBAL: Record<Capability, readonly Role[]> = {
   "users.manage": ["admin"],
@@ -50,6 +51,8 @@ const GLOBAL: Record<Capability, readonly Role[]> = {
   "lead.addNote": ["admin", "supervisor"],
   "lead.addFeedback": ["admin", "supervisor"],
   "lead.manageFollowUp": ["admin", "supervisor"],
+  // Outreach goes out under the company's name: only the lead's owner (or an admin) writes to the prospect.
+  "lead.sendEmail": ["admin"],
 };
 
 /** What a caller may do on a lead currently assigned to them. */
@@ -59,6 +62,7 @@ const CALLER_OWN: ReadonlySet<Capability> = new Set([
   "lead.changeStatus",
   "lead.addNote",
   "lead.manageFollowUp",
+  "lead.sendEmail",
 ]);
 
 export function can(viewer: Viewer, capability: Capability, lead?: LeadRef): boolean {

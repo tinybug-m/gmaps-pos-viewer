@@ -2,7 +2,7 @@
  * What every DAL mutation and server action returns. Failures carry a code
  * the UI can branch on and a message that is safe to show the user.
  */
-export type FailureCode = "invalid" | "not_found" | "forbidden" | "conflict" | "rate_limited";
+export type FailureCode = "invalid" | "not_found" | "forbidden" | "conflict" | "rate_limited" | "unavailable";
 
 export interface Failure {
   ok: false;

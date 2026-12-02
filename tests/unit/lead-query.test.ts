@@ -29,6 +29,7 @@ function workflow(overrides: Partial<LeadWorkflow> = {}): LeadWorkflow {
     attemptCount: 0,
     lastOutcome: null,
     lastCallAt: null,
+    skippedAt: null,
     followUp: null,
     addedAt: new Date("2026-01-01T00:00:00Z"),
     reviewRequested: false,

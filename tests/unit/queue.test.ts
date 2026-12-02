@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildLead } from "@/lib/leads";
-import { buildQueue, nextInQueue, queueOrder } from "@/lib/queue";
+import { buildQueue, nextInQueue, prevInQueue, queueOrder } from "@/lib/queue";
 import type { LeadOutreach, LeadWorkflow, RawLead, TeamLead } from "@/types/lead";
 
 const now = new Date("2026-10-27T10:00:00Z");
@@ -27,6 +27,7 @@ function lead(id: string, workflow: Partial<LeadWorkflow> = {}, raw: Partial<Raw
       attemptCount: 0,
       lastOutcome: null,
       lastCallAt: null,
+      skippedAt: null,
       followUp: null,
       addedAt: new Date("2026-01-01T00:00:00Z"),
       reviewRequested: false,
@@ -90,6 +91,31 @@ describe("buildQueue", () => {
       lead("gradeA", {}, { outreach: graded("A") }),
     ]);
     expect(q.fresh.map((l) => l.id)).toEqual(["gradeA", "gradeB", "noWebsite"]);
+  });
+});
+
+describe("skipped leads", () => {
+  const skipped = (hoursAgo: number) => ({ skippedAt: new Date(now.getTime() - hoursAgo * 3600_000) });
+
+  it("go after in-progress leads, oldest skip first, even if a callback is due", () => {
+    const q = buildQueue([
+      lead("fresh"),
+      lead("s1", skipped(1)),
+      lead("s2", { ...skipped(3), ...due(-1, "overdue"), pipelineStatus: "callback" }),
+      lead("later", { ...skipped(2), ...due(48, "upcoming") }),
+    ]);
+    expect(q.skipped.map((l) => l.id)).toEqual(["s2", "s1"]);
+    expect(q.overdue).toEqual([]);
+    expect(q.later.map((l) => l.id)).toEqual(["later"]);
+    expect(queueOrder(q)).toEqual(["fresh", "s2", "s1", "later"]);
+  });
+});
+
+describe("prevInQueue", () => {
+  it("returns the lead before, without wrapping", () => {
+    expect(prevInQueue(["a", "b", "c"], "b")).toBe("a");
+    expect(prevInQueue(["a", "b", "c"], "a")).toBeNull();
+    expect(prevInQueue(["a", "b", "c"], "zzz")).toBeNull();
   });
 });
 

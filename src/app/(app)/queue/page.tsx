@@ -9,9 +9,11 @@ import { can } from "@/lib/permissions";
 import { QUEUE_SECTION_LABEL, QUEUE_SECTIONS, queueOrder, type QueueSection } from "@/lib/queue";
 import { formatDateTime } from "@/lib/time";
 import { OUTCOME_LABEL } from "@/lib/workflow";
+import { PhoneIcon } from "@/components/LeadDetails";
 import { requireViewer } from "@/server/auth/session";
 import { ASSIGNABLE_ROLES } from "@/server/dal/assignments";
 import { getQueue } from "@/server/dal/leads";
+import { getDashboard } from "@/server/dal/metrics";
 import { listAssignees } from "@/server/dal/users";
 import { getDb } from "@/server/db/client";
 import type { TeamLead } from "@/types/lead";
@@ -23,6 +25,7 @@ const SECTION_ACCENT: Record<QueueSection, string> = {
   today: "text-amber-800",
   fresh: "text-slate-800",
   inProgress: "text-slate-800",
+  skipped: "text-slate-600",
   later: "text-slate-500",
 };
 
@@ -33,9 +36,10 @@ export default async function QueuePage(props: PageProps<"/queue">) {
   const viewAll = can(viewer, "leads.viewAll");
   const ownerId = typeof user === "string" && viewAll ? user : viewer.id;
 
-  const [queue, team] = await Promise.all([
+  const [queue, team, today] = await Promise.all([
     getQueue(db, viewer, ownerId),
     viewAll ? listAssignees(db, viewer) : Promise.resolve(null),
+    getDashboard(db, viewer, "today"),
   ]);
   const members = (team ?? []).filter((u) => ASSIGNABLE_ROLES.includes(u.role));
   if (!queue || (ownerId !== viewer.id && !members.some((m) => m.id === ownerId))) notFound();
@@ -43,13 +47,22 @@ export default async function QueuePage(props: PageProps<"/queue">) {
   const owner = ownerId === viewer.id ? null : members.find((m) => m.id === ownerId)!;
   const total = queueOrder(queue).length;
   const first = queueOrder(queue)[0];
+  const mine = today.people.find((p) => p.id === ownerId);
+  const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+  const calls = mine?.calls ?? 0;
+  const connects = mine?.connects ?? 0;
+  const tally = [
+    { label: plural(calls, "call", "calls"), value: calls },
+    { label: plural(connects, "conversation", "conversations"), value: connects, hint: "Calls where someone picked up" },
+    { label: "interested", value: mine?.interested ?? 0 },
+  ];
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-slate-800">{owner ? `${owner.name}'s queue` : "My queue"}</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{owner ? `${owner.name}'s queue` : "My queue"}</h1>
+          <p className="mt-1 text-sm text-slate-600">
             {total === 0 ? "Nothing to call." : `${total} open ${total === 1 ? "lead" : "leads"}, in the order to call them.`}
           </p>
         </div>
@@ -73,12 +86,35 @@ export default async function QueuePage(props: PageProps<"/queue">) {
             </form>
           )}
           {first && (
-            <Link href={`/leads/${first}`} className="inline-flex items-center rounded-md bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700">
-              {owner ? "Open first lead →" : "Start calling →"}
+            <Link
+              href={`/leads/${first}`}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+            >
+              <PhoneIcon />
+              {owner ? "Open first lead" : "Start calling"}
             </Link>
           )}
         </div>
       </div>
+
+      <section aria-labelledby="today-heading" className={`${card} flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4`}>
+        <h2 id="today-heading" className="text-sm font-medium text-slate-500">
+          {owner ? `${owner.name.split(" ")[0]} today` : "You today"}
+        </h2>
+        <dl className="flex flex-wrap gap-x-8 gap-y-2">
+          {tally.map((t) => (
+            <div key={t.label} className="flex items-baseline gap-1.5" title={t.hint}>
+              <dt className="order-2 text-sm text-slate-600">{t.label}</dt>
+              <dd className="order-1 text-2xl font-semibold tabular-nums tracking-tight text-slate-900">{t.value}</dd>
+            </div>
+          ))}
+        </dl>
+        {queue.overdue.length > 0 && (
+          <p className="text-sm font-medium text-red-800 sm:ml-auto">
+            {queue.overdue.length} {queue.overdue.length === 1 ? "follow-up is" : "follow-ups are"} overdue
+          </p>
+        )}
+      </section>
 
       {total === 0 && (
         <div className={`${card} px-6 py-10 text-center text-sm text-slate-500`}>
@@ -122,10 +158,10 @@ function QueueRow({ lead }: { lead: TeamLead }) {
         <Link href={`/leads/${lead.id}`} className="font-medium text-slate-800 hover:underline">
           {lead.name}
         </Link>
-        <p className="text-xs text-slate-500">
-          {lead.city}
-          {w.attemptCount > 0 && ` · ${w.attemptCount} ${w.attemptCount === 1 ? "call" : "calls"}`}
-          {w.lastOutcome && w.lastCallAt && ` · last: ${OUTCOME_LABEL[w.lastOutcome]}, ${formatDateTime(w.lastCallAt)}`}
+        <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
+          <span>{lead.category ? `${lead.category} in ${lead.city}` : lead.city}</span>
+          {w.attemptCount > 0 && <span>{`${w.attemptCount} ${w.attemptCount === 1 ? "call" : "calls"}`}</span>}
+          {w.lastOutcome && w.lastCallAt && <span>{`Last: ${OUTCOME_LABEL[w.lastOutcome]}, ${formatDateTime(w.lastCallAt)}`}</span>}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -137,7 +173,7 @@ function QueueRow({ lead }: { lead: TeamLead }) {
           </a>
         )}
         <Link href={`/leads/${lead.id}`} aria-label={`Open ${lead.name}`} className="text-sm font-medium text-slate-600 hover:text-slate-900">
-          Open →
+          Open
         </Link>
       </div>
     </li>

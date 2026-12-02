@@ -363,6 +363,7 @@ describeDb("lead activity", () => {
         today: [today.id],
         fresh: [fresh.id],
         inProgress: [progress.id],
+        skipped: [],
         later: [later.id],
       });
       expect(await getQueue(t.db, alice, carol.id, now)).toBeNull();

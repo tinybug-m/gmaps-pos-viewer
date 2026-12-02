@@ -34,7 +34,32 @@ function syntheticLeads(): RawLead[] {
     seoScore: 35 + i,
     seoStatus: "POOR",
     issues: ["Missing meta description"],
-    outreach: { phone: `+44 20 7946 0${100 + i}` },
+    // Enriched call-sheet fields sit at the top level of an import row.
+    phone: `+44 20 7946 0${100 + i}`,
+    // The first two leads carry a full call sheet, like a real export.
+    ...(i < 2 && {
+      category: "Plumber",
+      rating: 4.7,
+      reviewCount: 128 + i,
+      askFor: "Dana Price, the owner",
+      decisionMaker: { name: "Dana Price", role: "Owner" },
+      pitchAngle: "Strong reviews but the site isn't telling Google what they do. Lead with the missing search description.",
+      callNote: "Best reached before 10am, out on jobs after.",
+    }),
+    // The second is shaped like a messy real export: a verdict code, long notes, a TPS check and several contacts.
+    ...(i === 1 && {
+      websiteIssue: "WEAK_WEBSITE",
+      shouldCall: "CHECK FIRST",
+      priority: "B",
+      phoneOwner: "Business line from the Google Maps listing.",
+      callNote:
+        "Check first: confirm the business is still trading. No named decision-maker found on the website, so ask who looks after the website or marketing. Address: 12 Example Road, Testville TE1 2ST; independent firm.",
+      legalForm: "Not found on Companies House: likely a sole trader, partnership or trading name. Check the TPS register before calling.",
+      otherPeople: [
+        { name: "Sam Okafor", role: "Office manager" },
+        { name: "Priya Shah", role: "Bookkeeper", phone: "+44 20 7946 0999" },
+      ],
+    }),
   })) as RawLead[];
 }
 

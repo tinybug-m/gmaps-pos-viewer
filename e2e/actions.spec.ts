@@ -33,11 +33,11 @@ test.beforeAll(async ({ browser }) => {
   const leadId = state.leads.callerA[1];
   await page.goto(`/leads/${leadId}`);
   await page.waitForLoadState("networkidle");
-  await page.getByRole("button", { name: /^Voicemail/ }).click();
+  // Voicemail is a one-tap outcome: the tap itself sends the action.
   const request: Promise<Request> = page.waitForRequest((r) => r.method() === "POST" && !!r.headers()["next-action"]);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: /^Voicemail/ }).click();
   const req = await request;
-  await expect(page.getByText(/Call saved/)).toBeVisible();
+  await expect(page.getByTestId("undo-bar")).toContainText("Voicemail");
 
   const h = req.headers();
   captured = {

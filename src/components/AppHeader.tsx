@@ -27,22 +27,26 @@ export default function AppHeader({
 }) {
   return (
     <header className="border-b border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-6 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-4">
-          <Link href="/" className="text-sm font-semibold text-slate-800">
-            Chinvat Bridge Leads
-          </Link>
-        </div>
-        {!minimal && <NavLinks items={navFor(viewer.role)} />}
-        <div className="flex items-center gap-3 sm:ml-auto">
-          <span className="text-sm text-slate-600">
+      {/* Phones: name and account links on one row, the page links on the next. */}
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-6 lg:px-8">
+        <Link href="/" className="text-sm font-semibold text-slate-800">
+          Chinvat Bridge Leads
+        </Link>
+        {!minimal && (
+          <div className="order-last w-full min-w-0 sm:order-none sm:w-auto">
+            <NavLinks items={navFor(viewer.role)} />
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-3">
+          <span className="hidden text-sm text-slate-600 md:inline">
             {viewer.name}{" "}
             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">
               {ROLE_LABEL[viewer.role]}
             </span>
           </span>
           <Link href="/account/password" className="text-sm text-slate-500 hover:text-slate-800">
-            Change password
+            <span className="md:hidden">Account</span>
+            <span className="hidden md:inline">Change password</span>
           </Link>
           <form action={logoutAction}>
             <button type="submit" className="text-sm font-medium text-slate-500 hover:text-slate-800">

@@ -66,9 +66,16 @@ The matrix lives in [src/lib/permissions.ts](../src/lib/permissions.ts). The ser
 |---|---|---|---|
 | Users, import, archive, assign, void entries, audit log | ✓ | – | – |
 | See all leads and the team dashboard | ✓ | ✓ | – (own leads only; others are 404) |
-| Log calls, change status | ✓ | – | own leads |
+| Log calls, change status, skip | ✓ | – | own leads |
+| Undo a call or skip (15 min, if nothing happened since) | ✓ | – | their own, on own leads |
+| Correct a call's outcome | ✓ (any) | – | their own calls on own open leads, up to 7 days |
+| Send outreach email | ✓ | – | own leads |
 | Notes, follow-ups | ✓ | ✓ | own leads |
 | Feedback | ✓ | ✓ | reads feedback addressed to them (or to no one) on own leads |
 | Reopen a closed lead | ✓ | – | – |
 
 Callers are scoped in SQL, and ownership is checked again inside the transaction of every write.
+
+## Email in development
+
+Without `EMAIL_DELIVERY=smtp` and the Gmail values, **Send** records the email in the lead's history and logs its subject to the terminal, but nothing is sent. The E2E suite forces this mode. The email design is vendored from `email-template-studio`; see [src/lib/email/house/README.md](../src/lib/email/house/README.md) before changing it.

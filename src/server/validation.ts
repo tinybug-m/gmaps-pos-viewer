@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { MAX_IMPORT_BYTES } from "@/lib/validation";
-import { CALL_OUTCOMES, PIPELINE_STATUSES, ROLES, requiresFollowUp } from "@/lib/workflow";
+import { CALL_OUTCOMES, PIPELINE_STATUSES, ROLES, requiresFollowUp, SKIP_REASONS } from "@/lib/workflow";
 
 /**
  * Input schemas for every server action. Actions are public POST endpoints,
@@ -109,6 +109,42 @@ export const voidEntryInput = z.object({
   type: z.enum(["call", "note"]),
   entryId: id,
   reason: text(500).min(3, "Give a reason."),
+});
+
+export const undoCallInput = z.object({ callId: id });
+
+export const correctCallInput = z.object({
+  callId: id,
+  outcome: z.enum(CALL_OUTCOMES),
+  reason: text(500).optional(),
+});
+
+export const skipLeadInput = z
+  .object({
+    leadId: id,
+    reason: z.enum(SKIP_REASONS),
+    note: text(500).optional(),
+    version: z.number().int().min(0),
+  })
+  .refine((v) => v.reason !== "other" || !!v.note, { message: "Say why you're skipping this lead.", path: ["note"] });
+
+export const undoSkipInput = z.object({ skipId: id });
+
+export const MAX_EMAIL_BODY = 10_000;
+
+/** What the employee wrote. The design, sender and signature are added on the server, never taken from the client. */
+export const sendEmailInput = z.object({
+  leadId: id,
+  /** Made by the compose form once per send attempt; a repeat of the same id never sends twice. */
+  requestId: id,
+  to: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.").max(254)),
+  subject: z
+    .string()
+    .transform((s) => s.replace(/[\r\n]+/g, " ").trim())
+    .pipe(z.string().min(1, "Add a subject.").max(200, "Keep the subject under 200 characters.")),
+  message: text(MAX_EMAIL_BODY).min(1, "Write a message."),
+  closing: text(1000).optional(),
+  postscript: text(1000).optional(),
 });
 
 export const archiveLeadInput = z.object({ leadId: id });

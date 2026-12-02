@@ -4,6 +4,11 @@ import {
   CALL_OUTCOMES,
   checkTransition,
   isConnect,
+  isQuickOutcome,
+  OUTCOME_GROUP_OF,
+  OUTCOME_GROUPS,
+  OUTCOME_HINT,
+  OUTCOME_ORDER,
   isTerminal,
   needsReview,
   PIPELINE_STATUSES,
@@ -82,5 +87,37 @@ describe("checkTransition", () => {
   it("never lets supervisors change status", () => {
     expect(checkTransition("new", "in_progress", "supervisor").ok).toBe(false);
     expect(checkTransition("new", "new", "supervisor").ok).toBe(false);
+  });
+});
+
+describe("outcome groups", () => {
+  it("place every outcome in exactly one group, in key order", () => {
+    expect([...OUTCOME_ORDER].sort()).toEqual([...CALL_OUTCOMES].sort());
+    expect(new Set(OUTCOME_ORDER).size).toBe(CALL_OUTCOMES.length);
+    for (const o of CALL_OUTCOMES) expect(OUTCOME_HINT[o]).toBeTruthy();
+  });
+
+  it("keep unanswered, unsuccessful and rejected apart", () => {
+    expect(OUTCOME_GROUPS.map((g) => g.key)).toEqual(["unanswered", "positive", "unsuccessful", "rejected"]);
+    expect(OUTCOME_GROUP_OF.no_answer).toBe("unanswered");
+    expect(OUTCOME_GROUP_OF.gatekeeper).toBe("unsuccessful");
+    expect(OUTCOME_GROUP_OF.not_interested).toBe("rejected");
+    expect(OUTCOME_GROUP_OF.do_not_call).toBe("rejected");
+  });
+});
+
+describe("isQuickOutcome", () => {
+  it("saves unanswered calls and gatekeepers in one tap", () => {
+    for (const o of ["no_answer", "busy", "voicemail", "gatekeeper"] as const) expect(isQuickOutcome(o, "in_progress")).toBe(true);
+  });
+
+  it("asks first when the outcome needs a date or can close the lead", () => {
+    for (const o of ["callback_requested", "interested", "not_interested", "wrong_number", "do_not_call"] as const) {
+      expect(isQuickOutcome(o, "in_progress")).toBe(false);
+    }
+  });
+
+  it("asks for a new date when a callback lead isn't reached", () => {
+    expect(isQuickOutcome("no_answer", "callback")).toBe(false);
   });
 });

@@ -6,16 +6,21 @@ import { can, type Capability, type Viewer } from "@/lib/permissions";
 import { checkFollowUpDate } from "@/lib/time";
 import {
   checkTransition,
+  CORRECTION_WINDOW_MS,
   isTerminal,
   needsReview,
+  OUTCOME_LABEL,
   PIPELINE_LABEL,
   requiresFollowUp,
+  SKIP_REASON_LABEL,
+  UNDO_WINDOW_MS,
   type CallOutcome,
   type PipelineStatus,
+  type SkipReason,
 } from "@/lib/workflow";
 import type { Db, Tx } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
-import { callLogs, followUps, leadAssignments, leadNotes, leads, leadStatusChanges, users } from "../db/schema";
+import { callLogs, followUps, leadAssignments, leadEmails, leadNotes, leads, leadSkips, leadStatusChanges, users } from "../db/schema";
 import { fail, NOT_FOUND, type Failure, type Result } from "../result";
 import {
   addNoteInput,
@@ -39,20 +44,20 @@ import { writeAudit } from "./audit";
  * supervisor's comment never invalidates a caller's open call form.
  */
 
-interface Ctx {
+export interface Ctx {
   now?: Date;
   ip?: string | null;
 }
 
-const STALE = fail(
+export const STALE = fail(
   "conflict",
   "This lead changed since you opened it, perhaps in another tab. Your entry wasn't saved; check the latest details and save again.",
 );
 
-type LockedLead = typeof leads.$inferSelect;
+export type LockedLead = typeof leads.$inferSelect;
 
 /** Locks the lead and checks the actor may do `capability` on it. Viewers who can't see it get NOT_FOUND. */
-async function lockLead(tx: Tx, actor: Viewer, leadId: string, capability: Capability): Promise<LockedLead | Failure> {
+export async function lockLead(tx: Tx, actor: Viewer, leadId: string, capability: Capability): Promise<LockedLead | Failure> {
   const [lead] = await tx.select().from(leads).where(eq(leads.id, leadId)).for("update");
   if (!lead || !can(actor, "lead.view", lead)) return NOT_FOUND;
   if (lead.archivedAt) return fail("invalid", "This lead has been archived.");
@@ -60,9 +65,9 @@ async function lockLead(tx: Tx, actor: Viewer, leadId: string, capability: Capab
   return lead;
 }
 
-const isFailure = (v: object): v is Failure => "ok" in v && v.ok === false;
+export const isFailure = (v: object): v is Failure => "ok" in v && v.ok === false;
 
-async function closeOpenFollowUp(
+export async function closeOpenFollowUp(
   tx: Tx,
   leadId: string,
   how: { completedBy: string; callId: string } | { cancelledBy: string },
@@ -122,12 +127,15 @@ export async function logCall(db: Db, actor: Viewer, input: unknown, ctx: Ctx = 
         notes: notes || null,
         durationSec: durationSec ?? null,
         calledAt: now,
+        // Undo data: the version this call leaves the lead at, and the review flag it may overwrite.
+        versionAfter: lead.version + 1,
+        reviewBefore: lead.reviewRequestedAt,
       })
       .returning({ id: callLogs.id });
 
     await closeOpenFollowUp(tx, leadId, { completedBy: actor.id, callId: call.id }, now);
     if (followUpAt) {
-      await tx.insert(followUps).values({ leadId, dueAt: followUpAt, createdBy: actor.id, createdAt: now });
+      await tx.insert(followUps).values({ leadId, dueAt: followUpAt, createdBy: actor.id, createdAt: now, createdByCallId: call.id });
     }
     if (transition.changed) {
       await tx.insert(leadStatusChanges).values({
@@ -146,6 +154,7 @@ export async function logCall(db: Db, actor: Viewer, input: unknown, ctx: Ctx = 
         attemptCount: sql`${leads.attemptCount} + 1`,
         lastCallAt: now,
         lastOutcome: outcome,
+        lastSkippedAt: null,
         ...(transition.changed && needsReview(newStatus) && { reviewRequestedAt: now }),
         version: sql`${leads.version} + 1`,
         updatedAt: now,
@@ -352,25 +361,24 @@ export async function voidEntry(db: Db, actor: Viewer, input: unknown, ctx: Ctx 
   return db.transaction(async (tx): Promise<Result> => {
     // Lock the lead so the recount below can't interleave with a new call.
     await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, entry.leadId)).for("update");
-    const voided = await tx
-      .update(table)
-      .set({ voidedAt: now, voidedBy: actor.id, voidReason: reason })
-      .where(and(eq(table.id, entryId), isNull(table.voidedAt)))
-      .returning({ id: table.id });
+    const voided =
+      type === "call"
+        ? await tx
+            .update(callLogs)
+            .set({ voidedAt: now, voidedBy: actor.id, voidReason: reason, voidKind: "void" })
+            .where(and(eq(callLogs.id, entryId), isNull(callLogs.voidedAt)))
+            .returning({ id: callLogs.id })
+        : await tx
+            .update(leadNotes)
+            .set({ voidedAt: now, voidedBy: actor.id, voidReason: reason })
+            .where(and(eq(leadNotes.id, entryId), isNull(leadNotes.voidedAt)))
+            .returning({ id: leadNotes.id });
     if (voided.length === 0) return fail("conflict", "That entry was already voided.");
 
     if (type === "call") {
-      const live = and(eq(callLogs.leadId, entry.leadId), isNull(callLogs.voidedAt));
-      const [{ n }] = await tx.select({ n: count() }).from(callLogs).where(live);
-      const [last] = await tx
-        .select({ calledAt: callLogs.calledAt, outcome: callLogs.outcome })
-        .from(callLogs)
-        .where(live)
-        .orderBy(desc(callLogs.calledAt), desc(callLogs.id))
-        .limit(1);
       await tx
         .update(leads)
-        .set({ attemptCount: n, lastCallAt: last?.calledAt ?? null, lastOutcome: last?.outcome ?? null, updatedAt: now })
+        .set({ ...(await callTotals(tx, entry.leadId)), updatedAt: now })
         .where(eq(leads.id, entry.leadId));
     }
     await writeAudit(tx, {
@@ -385,6 +393,22 @@ export async function voidEntry(db: Db, actor: Viewer, input: unknown, ctx: Ctx 
   });
 }
 
+/** Attempt count and last call, worked out again from the calls that are still live. */
+export async function callTotals(
+  tx: Tx,
+  leadId: string,
+): Promise<{ attemptCount: number; lastCallAt: Date | null; lastOutcome: CallOutcome | null }> {
+  const live = and(eq(callLogs.leadId, leadId), isNull(callLogs.voidedAt));
+  const [{ n }] = await tx.select({ n: count() }).from(callLogs).where(live);
+  const [last] = await tx
+    .select({ calledAt: callLogs.calledAt, outcome: callLogs.outcome })
+    .from(callLogs)
+    .where(live)
+    .orderBy(desc(callLogs.calledAt), desc(callLogs.id))
+    .limit(1);
+  return { attemptCount: n, lastCallAt: last?.calledAt ?? null, lastOutcome: last?.outcome ?? null };
+}
+
 // ---------------------------------------------------------------- timeline
 
 interface Person {
@@ -392,8 +416,18 @@ interface Person {
   name: string;
 }
 
+export type VoidKind = "void" | "undo" | "correction";
+
 interface Voidable {
-  voided: { at: Date; by: Person; reason: string } | null;
+  voided: { at: Date; by: Person; reason: string; kind: VoidKind } | null;
+}
+
+/** What the viewer can still take back on this lead right now: their latest call or skip, if nothing happened since. */
+export interface Undoable {
+  kind: "call" | "skip";
+  id: string;
+  at: Date;
+  label: string;
 }
 
 export type TimelineEntry =
@@ -407,7 +441,23 @@ export type TimelineEntry =
       statusAfter: PipelineStatus;
       notes: string | null;
       durationSec: number | null;
+      /** Set when this row replaced a call whose outcome was corrected. */
+      correctedFrom: { outcome: CallOutcome; by: Person; at: Date; reason: string | null } | null;
+      canUndo: boolean;
+      canCorrect: boolean;
     } & Voidable)
+  | ({ kind: "skip"; id: string; at: Date; by: Person; reason: SkipReason; note: string | null; canUndo: boolean } & Voidable)
+  | {
+      kind: "email";
+      id: string;
+      at: Date;
+      by: Person;
+      to: string;
+      subject: string;
+      status: "sending" | "sent" | "failed";
+      errorCode: string | null;
+      bodyText: string;
+    }
   /** `body` (like a call's `notes`) is null on a voided entry for anyone who can't void entries. */
   | ({ kind: "note" | "feedback"; id: string; at: Date; by: Person; about: Person | null; body: string | null } & Voidable)
   | { kind: "status"; id: string; at: Date; by: Person; from: PipelineStatus; to: PipelineStatus; reason: string | null; viaCall: boolean }
@@ -429,6 +479,9 @@ export interface LeadActivity {
   openFollowUp: { id: string; dueAt: Date; note: string | null } | null;
   /** Calls that haven't been voided. */
   liveCalls: number;
+  undoable: Undoable | null;
+  /** Emails that reached the mail server. */
+  sentEmails: number;
 }
 
 const person = (id: string | null, name: string | null): Person | null => (id && name !== null ? { id, name } : null);
@@ -439,12 +492,12 @@ const person = (id: string | null, name: string | null): Person | null => (id &&
  * entries made by whoever had it before, but not the assignment history,
  * feedback addressed to someone else, or the text of voided entries.
  */
-export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown): Promise<LeadActivity | null> {
+export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown, now = new Date()): Promise<LeadActivity | null> {
   const parsed = z.uuid().safeParse(leadId);
   if (!parsed.success) return null;
   const id = parsed.data;
   const [lead] = await db
-    .select({ assignedTo: leads.assignedTo, archivedAt: leads.archivedAt })
+    .select({ assignedTo: leads.assignedTo, archivedAt: leads.archivedAt, version: leads.version, pipelineStatus: leads.pipelineStatus })
     .from(leads)
     .where(eq(leads.id, id));
   if (!lead || !can(viewer, "lead.view", lead)) return null;
@@ -456,7 +509,7 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown): 
   const seesAllFeedback = can(viewer, "lead.addFeedback");
   const seesVoidedText = can(viewer, "entries.void");
 
-  const [calls, notes, statuses, follows, assignments] = await Promise.all([
+  const [calls, notes, statuses, follows, assignments, skips, emails] = await Promise.all([
     db
       .select({ c: callLogs, byName: by.name, voiderName: voider.name })
       .from(callLogs)
@@ -496,13 +549,49 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown): 
           .leftJoin(voider, eq(voider.id, leadAssignments.endedBy))
           .where(eq(leadAssignments.leadId, id))
       : Promise.resolve([]),
+    db
+      .select({ k: leadSkips, byName: by.name, voiderName: voider.name })
+      .from(leadSkips)
+      .innerJoin(by, eq(by.id, leadSkips.userId))
+      .leftJoin(voider, eq(voider.id, leadSkips.voidedBy))
+      .where(eq(leadSkips.leadId, id)),
+    db
+      .select({
+        id: leadEmails.id,
+        sentBy: leadEmails.sentBy,
+        byName: by.name,
+        to: leadEmails.toAddress,
+        subject: leadEmails.subject,
+        status: leadEmails.status,
+        errorCode: leadEmails.errorCode,
+        bodyText: leadEmails.bodyText,
+        createdAt: leadEmails.createdAt,
+      })
+      .from(leadEmails)
+      .innerJoin(by, eq(by.id, leadEmails.sentBy))
+      .where(eq(leadEmails.leadId, id)),
   ]);
 
-  const voided = (at: Date | null, byId: string | null, name: string | null, reason: string | null) =>
-    at && byId && reason ? { at, by: { id: byId, name: name ?? "" }, reason } : null;
+  const voided = (at: Date | null, byId: string | null, name: string | null, reason: string | null, kind: VoidKind = "void") =>
+    at && byId && reason ? { at, by: { id: byId, name: name ?? "" }, reason, kind } : null;
+
+  // Undo and correction follow the same rules the DAL enforces (corrections.ts); here they only decide which buttons to show.
+  const works = !lead.archivedAt && can(viewer, "lead.logCall", lead);
+  const isTerminalLead = isTerminal(lead.pipelineStatus);
+  const ownOrAdmin = (userId: string) => userId === viewer.id || viewer.role === "admin";
+  const undoOpen = (at: Date, versionAfter: number | null, userId: string) =>
+    works && ownOrAdmin(userId) && versionAfter === lead.version && now.getTime() - at.getTime() <= UNDO_WINDOW_MS;
+  const correctable = (at: Date, userId: string) =>
+    works &&
+    (!isTerminalLead || viewer.role === "admin") &&
+    (viewer.role === "admin" || (userId === viewer.id && now.getTime() - at.getTime() <= CORRECTION_WINDOW_MS));
+  const corrected = new Map(calls.filter(({ c }) => c.voidKind === "correction").map((row) => [row.c.id, row]));
 
   const entries: TimelineEntry[] = [
-    ...calls.map(({ c, byName, voiderName }): TimelineEntry => ({
+    // A call replaced by a corrected one is shown through its replacement ("corrected from …"), not twice.
+    ...calls
+      .filter(({ c }) => c.voidKind !== "correction")
+      .map(({ c, byName, voiderName }): TimelineEntry => ({
       kind: "call",
       id: c.id,
       at: c.calledAt,
@@ -510,9 +599,34 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown): 
       outcome: c.outcome,
       statusBefore: c.statusBefore,
       statusAfter: c.statusAfter,
-      notes: c.voidedAt && !seesVoidedText ? null : c.notes,
+      // Only an admin void hides the text; an undone or corrected call keeps its notes for whoever can see the lead.
+      notes: c.voidedAt && (c.voidKind ?? "void") === "void" && !seesVoidedText ? null : c.notes,
       durationSec: c.durationSec,
-      voided: voided(c.voidedAt, c.voidedBy, voiderName, c.voidReason),
+      correctedFrom: correctedFrom(c.correctsCallId ? corrected.get(c.correctsCallId) : undefined),
+      canUndo: !c.voidedAt && undoOpen(c.calledAt, c.versionAfter, c.userId),
+      canCorrect: !c.voidedAt && correctable(c.calledAt, c.userId),
+      voided: voided(c.voidedAt, c.voidedBy, voiderName, c.voidReason, c.voidKind ?? "void"),
+    })),
+    ...skips.map(({ k, byName, voiderName }): TimelineEntry => ({
+      kind: "skip",
+      id: k.id,
+      at: k.skippedAt,
+      by: { id: k.userId, name: byName },
+      reason: k.reason,
+      note: k.note,
+      canUndo: !k.voidedAt && undoOpen(k.skippedAt, k.versionAfter, k.userId),
+      voided: voided(k.voidedAt, k.voidedBy, voiderName, k.voidReason, "undo"),
+    })),
+    ...emails.map((e): TimelineEntry => ({
+      kind: "email",
+      id: e.id,
+      at: e.createdAt,
+      by: { id: e.sentBy, name: e.byName },
+      to: e.to,
+      subject: e.subject,
+      status: e.status,
+      errorCode: e.errorCode,
+      bodyText: e.bodyText,
     })),
     ...notes.map(({ n, byName, aboutName, voiderName }): TimelineEntry => ({
       kind: n.kind,
@@ -564,13 +678,44 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown): 
       })),
   ];
   // Newest first; within one instant, a call sorts above the status change and follow-up it caused.
-  const order: Record<TimelineEntry["kind"], number> = { call: 0, status: 1, followUp: 2, note: 3, feedback: 3, assignment: 4 };
+  const order: Record<TimelineEntry["kind"], number> = {
+    call: 0,
+    skip: 0,
+    status: 1,
+    followUp: 2,
+    email: 3,
+    note: 3,
+    feedback: 3,
+    assignment: 4,
+  };
   entries.sort((a, b) => b.at.getTime() - a.at.getTime() || order[a.kind] - order[b.kind]);
+
+  const latest = entries.find((e) => (e.kind === "call" || e.kind === "skip") && e.canUndo);
+  const undoable: Undoable | null =
+    latest?.kind === "call"
+      ? { kind: "call", id: latest.id, at: latest.at, label: OUTCOME_LABEL[latest.outcome] }
+      : latest?.kind === "skip"
+        ? { kind: "skip", id: latest.id, at: latest.at, label: `Skipped: ${SKIP_REASON_LABEL[latest.reason]}` }
+        : null;
 
   const open = follows.find(({ f }) => !f.completedAt && !f.cancelledAt)?.f;
   return {
     entries,
     openFollowUp: open ? { id: open.id, dueAt: open.dueAt, note: open.note } : null,
     liveCalls: calls.filter(({ c }) => !c.voidedAt).length,
+    undoable,
+    sentEmails: emails.filter((e) => e.status === "sent").length,
   };
 }
+
+type CallRow = { c: typeof callLogs.$inferSelect; byName: string; voiderName: string | null };
+
+/** The original of a corrected call, as its replacement shows it. Its void reason holds the reason given for the correction. */
+function correctedFrom(row: CallRow | undefined): Extract<TimelineEntry, { kind: "call" }>["correctedFrom"] {
+  if (!row?.c.voidedAt || !row.c.voidedBy) return null;
+  const reason = row.c.voidReason && row.c.voidReason !== CORRECTION_NO_REASON ? row.c.voidReason : null;
+  return { outcome: row.c.outcome, by: { id: row.c.voidedBy, name: row.voiderName ?? "" }, at: row.c.voidedAt, reason };
+}
+
+/** Void reason stored on a corrected call when the person correcting it gave none (the column requires one). */
+export const CORRECTION_NO_REASON = "Outcome corrected";
