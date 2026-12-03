@@ -16,7 +16,7 @@ import { getLeadActivity } from "@/server/dal/activity";
 import { getLeadForViewer, getQueue } from "@/server/dal/leads";
 import { getDb } from "@/server/db/client";
 
-import { draftForLead, emailReady, RECENT_EMAIL_MS, recipientsFor } from "@/lib/email/outreach";
+import { draftForLead, emailReady, MAX_RECIPIENTS, RECENT_EMAIL_MS, recipientsFor } from "@/lib/email/outreach";
 import { emailConfig, publicEmailSettings } from "@/server/email/config";
 
 import CallLogger from "./CallLogger";
@@ -63,7 +63,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   // One-click email from the call panel, only when the filled-in template can go out as it is.
   const quickEmail =
     emailSettings && emailSettings.mode !== "off" && draft && emailReady(draft, emailSettings.sender)
-      ? { draft, recipients, recentlyEmailed: !!lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_EMAIL_MS }
+      ? { draft, recipients: recipients.slice(0, MAX_RECIPIENTS), recentlyEmailed: !!lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_EMAIL_MS }
       : null;
 
   // "Next" walks the queue of whoever owns this lead, so an admin covering for a caller follows their order.

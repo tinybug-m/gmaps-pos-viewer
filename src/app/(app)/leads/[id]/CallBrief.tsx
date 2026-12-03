@@ -217,7 +217,7 @@ export default function CallBrief({
         <details className={disclosure}>
           <summary className={summary}>
             <Chevron />
-            Other contacts ({others.length + emails.length})
+            Other contacts{others.length + emails.length > 0 ? ` (${others.length + emails.length})` : ""}
           </summary>
           <ul className="flex flex-col gap-1.5 border-t border-slate-200 px-3.5 py-3">
             {others.map((p, i) => (
