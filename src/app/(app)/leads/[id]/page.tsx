@@ -16,7 +16,7 @@ import { getLeadActivity } from "@/server/dal/activity";
 import { getLeadForViewer, getQueue } from "@/server/dal/leads";
 import { getDb } from "@/server/db/client";
 
-import { draftForLead, recipientsFor } from "@/lib/email/outreach";
+import { draftForLead, emailReady, RECENT_EMAIL_MS, recipientsFor } from "@/lib/email/outreach";
 import { emailConfig, publicEmailSettings } from "@/server/email/config";
 
 import CallLogger from "./CallLogger";
@@ -58,6 +58,13 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const canAddEmail = editable && can(viewer, "lead.addContact", ref);
   const emailSettings = canEmail ? publicEmailSettings(emailConfig(), viewer.name) : null;
   const lastEmail = activity.entries.find((e) => e.kind === "email" && e.status === "sent");
+  const draft = emailSettings ? draftForLead(lead, emailSettings.sender) : null;
+  const recipients = recipientsFor(lead, activity.contactEmails);
+  // One-click email from the call panel, only when the filled-in template can go out as it is.
+  const quickEmail =
+    emailSettings && emailSettings.mode !== "off" && draft && emailReady(draft, emailSettings.sender)
+      ? { draft, recipients, recentlyEmailed: !!lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_EMAIL_MS }
+      : null;
 
   // "Next" walks the queue of whoever owns this lead, so an admin covering for a caller follows their order.
   const queue = w.assignee && canLog ? await getQueue(db, viewer, w.assignee.id, now) : null;
@@ -203,6 +210,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
               role={viewer.role}
               nextLeadId={nextLeadId}
               canEmail={!!emailSettings && emailSettings.mode !== "off"}
+              quickEmail={quickEmail}
             />
           )}
           {closedForCaller && (
@@ -223,8 +231,8 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
             <EmailComposer
               leadId={lead.id}
               leadName={lead.name}
-              initialDraft={draftForLead(lead, emailSettings.sender)}
-              recipients={recipientsFor(lead, activity.contactEmails)}
+              initialDraft={draft!}
+              recipients={recipients}
               settings={emailSettings}
               lastEmail={lastEmail?.kind === "email" ? { at: lastEmail.at, to: lastEmail.to, by: lastEmail.by.name, subject: lastEmail.subject } : null}
               now={now}

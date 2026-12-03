@@ -1,4 +1,5 @@
 import AppHeader from "@/components/AppHeader";
+import { OutboxProvider } from "@/components/Outbox";
 import { RecentActionProvider } from "@/components/RecentAction";
 import { requireViewer } from "@/server/auth/session";
 
@@ -19,7 +20,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       </a>
       <AppHeader viewer={viewer} minimal={viewer.mustChangePassword} />
       <main id="main" className="flex-1">
-        <RecentActionProvider>{children}</RecentActionProvider>
+        <OutboxProvider>
+          <RecentActionProvider>{children}</RecentActionProvider>
+        </OutboxProvider>
       </main>
     </div>
   );

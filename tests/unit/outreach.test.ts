@@ -80,9 +80,10 @@ describe("draftForLead", () => {
     expect(draftForLead(lead(crawlFailed), sender).message).toContain("the website didn't load when I tried to visit it");
   });
 
-  it("leaves [Insert problems] for the employee when nothing useful is known", () => {
+  it("stays general, with nothing left to fill in, when nothing useful is known about the website", () => {
     const d = draftForLead(lead({ ...crawledPoor, issues: ["Title length is 72 characters"] }), sender);
-    expect(leftoverPlaceholders(d)).toEqual(["[Insert problems]"]);
+    expect(leftoverPlaceholders(d)).toEqual([]);
+    expect(d.message).toContain("spotted a few ways it could bring in more customers from Google.");
   });
 
   it("prefers the researcher's own words about the website", () => {

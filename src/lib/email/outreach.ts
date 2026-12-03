@@ -48,6 +48,9 @@ type LeadFacts = Pick<Lead, "name" | "city" | "websiteUrl" | "status" | "issues"
 
 const EMAIL_RE = /^[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[a-z]{2,}$/i;
 
+/** Emailed this recently: the app asks before emailing the same lead again. */
+export const RECENT_EMAIL_MS = 7 * 24 * 60 * 60_000;
+
 /** One email goes to at most this many addresses. */
 export const MAX_RECIPIENTS = 10;
 
@@ -159,8 +162,9 @@ function introParagraphs(doc: EmailDoc): Rich[] {
 const closingOf = (doc: EmailDoc) => doc.sections.find((s): s is Extract<Section, { kind: "closing" }> => s.kind === "closing")!;
 
 /**
- * The template filled in for one lead. Anything we don't know stays as a
- * [placeholder], which blocks sending until the employee replaces it.
+ * The template filled in for one lead, ready to send as it is: where we
+ * know nothing specific about the website, the sentence stays general
+ * instead of leaving a gap to fill.
  */
 export function draftForLead(lead: LeadFacts, sender: OutreachSender): OutreachDraft {
   const problems = problemsSentence(lead);
@@ -176,6 +180,8 @@ export function draftForLead(lead: LeadFacts, sender: OutreachSender): OutreachD
     // No website to critique: say so instead, and offer a "professional" site rather than a "modern" one.
     paragraphs[1] = `I'm [Your name] from Chinvat Bridge. I came across [Business Name] on Google Maps and noticed you don't have a website yet, so customers searching online may not be finding you.`;
     paragraphs[2] = paragraphs[2].replace("a modern website", "a professional website");
+  } else if (!problems) {
+    paragraphs[1] = `I'm [Your name] from Chinvat Bridge. I had a look at [Business Name]'s website and spotted a few ways it could bring in more customers from Google.`;
   }
   const closing = closingOf(seoRedesignOffer);
   return {
@@ -269,4 +275,9 @@ export function emailFailureMessage(code: string | null): string {
     default:
       return "The email couldn't be sent. Check the company Sent folder before trying again.";
   }
+}
+
+/** The draft can be sent as it is: nothing left to fill in and nothing the renderer objects to. */
+export function emailReady(draft: OutreachDraft, sender: OutreachSender): boolean {
+  return leftoverPlaceholders(draft).length === 0 && renderOutreach(draft, sender).warnings.length === 0;
 }

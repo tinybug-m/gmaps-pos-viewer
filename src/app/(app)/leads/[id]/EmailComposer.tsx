@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 
 import { buttonPrimary, buttonSecondary, card, input, label } from "@/components/ui/styles";
-import { leftoverPlaceholders, MAX_RECIPIENTS, renderOutreach, type OutreachDraft, type OutreachSender, type Recipient } from "@/lib/email/outreach";
+import { leftoverPlaceholders, MAX_RECIPIENTS, RECENT_EMAIL_MS, renderOutreach, type OutreachDraft, type OutreachSender, type Recipient } from "@/lib/email/outreach";
 import { formatDateTime } from "@/lib/time";
 
 import { sendLeadEmailAction } from "./actions";
@@ -23,8 +23,6 @@ type Settings = { mode: "smtp" | "log" | "off"; from: string; sender: OutreachSe
 type LastEmail = { at: Date; to: string; by: string; subject: string } | null;
 type Step = "edit" | "review" | "sent";
 
-/** Recently emailed: the review step asks for a deliberate "send anyway". */
-const RECENT_MS = 7 * 24 * 60 * 60_000;
 
 export default function EmailComposer({
   leadId,
@@ -73,7 +71,7 @@ export default function EmailComposer({
     ...rendered.warnings.map((w) => w.message),
   ];
   const ready = problems.length === 0 && leftover.length === 0;
-  const recent = lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_MS ? lastEmail : null;
+  const recent = lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_EMAIL_MS ? lastEmail : null;
   const disabled = settings.mode === "off";
 
   const set = (field: keyof OutreachDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -141,6 +139,7 @@ export default function EmailComposer({
         return;
       }
       setSentInfo({ to, delivered: result.delivered });
+      window.dispatchEvent(new Event("lead:email-sent"));
       setStep("sent");
     });
   }
