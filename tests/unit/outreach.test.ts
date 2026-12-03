@@ -61,7 +61,6 @@ describe("the outreach template", () => {
 describe("draftForLead", () => {
   it("fills in the business, city, sender and plain-English website problems", () => {
     const d = draftForLead(lead(crawledPoor, { decisionMaker: { name: "Jordan Test", role: "Owner", email: "jordan@acme.example.com", phone: null } }), sender);
-    expect(d.to).toBe("jordan@acme.example.com");
     expect(d.subject).toBe("A free website redesign for Acme Plumbing & Heating");
     expect(d.message).toMatch(/^Hi Jordan,\n\nI'm Sam from Chinvat Bridge\. I had a look at Acme Plumbing & Heating's website/);
     expect(d.message).toContain("the homepage has no page title for Google to show, there's no description for Google to show under your listing and");
@@ -75,16 +74,16 @@ describe("draftForLead", () => {
     expect(d.message).toMatch(/^Hi there,/);
     expect(d.message).toContain("noticed you don't have a website yet");
     expect(d.message).toContain("including a professional website, technical SEO");
-    expect(d.to).toBe("");
   });
 
   it("explains an unreachable site in plain words", () => {
     expect(draftForLead(lead(crawlFailed), sender).message).toContain("the website didn't load when I tried to visit it");
   });
 
-  it("leaves [Insert problems] for the employee when nothing useful is known", () => {
+  it("stays general, with nothing left to fill in, when nothing useful is known about the website", () => {
     const d = draftForLead(lead({ ...crawledPoor, issues: ["Title length is 72 characters"] }), sender);
-    expect(leftoverPlaceholders(d)).toEqual(["[Insert problems]"]);
+    expect(leftoverPlaceholders(d)).toEqual([]);
+    expect(d.message).toContain("spotted a few ways it could bring in more customers from Google.");
   });
 
   it("prefers the researcher's own words about the website", () => {
@@ -107,6 +106,18 @@ describe("recipientsFor", () => {
     });
     expect(r.map((x) => x.address)).toEqual(["jordan@acme.example.com", "info@acme.example.com", "alex@acme.example.com"]);
     expect(r[0].label).toBe("Jordan, Owner");
+  });
+
+  it("adds the addresses the team saved, after the imported ones and without repeats", () => {
+    const r = recipientsFor({ outreach: outreach({ emails: ["info@acme.example.com"] }) }, [
+      { address: "info@acme.example.com", by: { name: "Sam" } },
+      { address: "owner@acme.example.com", by: { name: "Sam" } },
+    ]);
+    expect(r).toEqual([
+      { address: "info@acme.example.com", label: "Business email" },
+      { address: "owner@acme.example.com", label: "Added by Sam" },
+    ]);
+    expect(recipientsFor({ outreach: null }, [{ address: "a@b.example.com", by: { name: "Sam" } }])).toHaveLength(1);
   });
 
   it("doesn't greet a company as a person", () => {

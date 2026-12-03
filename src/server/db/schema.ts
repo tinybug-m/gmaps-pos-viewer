@@ -413,6 +413,31 @@ export const leadEmails = pgTable(
 );
 
 /**
+ * Email addresses for a lead that the team found themselves (on a call, on
+ * the website), on top of the ones in the imported data. Kept apart from
+ * `leads.raw` so a re-import never drops them. One row per address per lead.
+ */
+export const leadContactEmails = pgTable(
+  "lead_contact_emails",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id),
+    address: text("address").notNull(),
+    addedBy: uuid("added_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("lead_contact_emails_lead_address_unique").on(t.leadId, t.address),
+    check("lead_contact_emails_lowercase", sql`${t.address} = lower(${t.address})`),
+    check("lead_contact_emails_length", sql`char_length(${t.address}) between 3 and 254`),
+  ],
+);
+
+/**
  * Failed-sign-in counter per client address, in fixed windows. Mutable
  * working state, not history: rows are reserved before a password is checked
  * so parallel requests can't all slip under the limit.
@@ -457,6 +482,7 @@ export const schema = {
   leadStatusChanges,
   leadSkips,
   leadEmails,
+  leadContactEmails,
   auditLog,
   loginThrottle,
 };

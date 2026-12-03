@@ -3,10 +3,11 @@
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 
 import { buttonPrimary, buttonSecondary, card, input, label } from "@/components/ui/styles";
-import { leftoverPlaceholders, renderOutreach, type OutreachDraft, type OutreachSender, type Recipient } from "@/lib/email/outreach";
+import { leftoverPlaceholders, MAX_RECIPIENTS, RECENT_EMAIL_MS, renderOutreach, type OutreachDraft, type OutreachSender, type Recipient } from "@/lib/email/outreach";
 import { formatDateTime } from "@/lib/time";
 
 import { sendLeadEmailAction } from "./actions";
+import AddEmailForm from "./AddEmailForm";
 
 /**
  * Write, review and send the outreach email from the lead page.
@@ -22,9 +23,6 @@ type Settings = { mode: "smtp" | "log" | "off"; from: string; sender: OutreachSe
 type LastEmail = { at: Date; to: string; by: string; subject: string } | null;
 type Step = "edit" | "review" | "sent";
 
-/** Recently emailed: the review step asks for a deliberate "send anyway". */
-const RECENT_MS = 7 * 24 * 60 * 60_000;
-const EMAIL_RE = /^[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[a-z]{2,}$/i;
 
 export default function EmailComposer({
   leadId,
@@ -47,10 +45,13 @@ export default function EmailComposer({
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const ids = { to: useId(), subject: useId(), message: useId(), closing: useId(), ps: useId(), help: useId() };
   const [draft, setDraft] = useState<OutreachDraft>(initialDraft);
+  // Every address we hold is a recipient unless unticked, including ones saved while the composer is open.
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const to = recipients.map((r) => r.address).filter((a) => !unticked.has(a));
   const [step, setStep] = useState<Step>("edit");
   const [requestId, setRequestId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sentInfo, setSentInfo] = useState<{ to: string; delivered: boolean } | null>(null);
+  const [sentInfo, setSentInfo] = useState<{ to: string[]; delivered: boolean } | null>(null);
   const [showText, setShowText] = useState(false);
   const [confirmRecent, setConfirmRecent] = useState(false);
   // The dialog's contents (and the preview, which loads the logo) exist only while it's open.
@@ -59,15 +60,18 @@ export default function EmailComposer({
 
   const rendered = useMemo(() => renderOutreach(draft, settings.sender), [draft, settings.sender]);
   const leftover = leftoverPlaceholders(draft);
-  const toValid = EMAIL_RE.test(draft.to.trim());
   const problems = [
-    ...(!draft.to.trim() ? ["Add the recipient's email address."] : !toValid ? ["The recipient's email address doesn't look right."] : []),
+    ...(to.length === 0
+      ? [recipients.length ? "Tick at least one email address." : "Add the business's email address."]
+      : to.length > MAX_RECIPIENTS
+        ? [`Send to at most ${MAX_RECIPIENTS} addresses at once.`]
+        : []),
     ...(!draft.subject.trim() ? ["Add a subject."] : []),
     ...(!draft.message.trim() ? ["Write a message."] : []),
     ...rendered.warnings.map((w) => w.message),
   ];
   const ready = problems.length === 0 && leftover.length === 0;
-  const recent = lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_MS ? lastEmail : null;
+  const recent = lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_EMAIL_MS ? lastEmail : null;
   const disabled = settings.mode === "off";
 
   const set = (field: keyof OutreachDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -76,6 +80,7 @@ export default function EmailComposer({
   function open() {
     if (step === "sent") {
       setDraft(initialDraft);
+      setUnticked(new Set());
       setStep("edit");
       setSentInfo(null);
     }
@@ -121,7 +126,7 @@ export default function EmailComposer({
       const result = await sendLeadEmailAction({
         leadId,
         requestId,
-        to: draft.to.trim(),
+        to,
         subject: draft.subject,
         message: draft.message,
         closing: draft.closing,
@@ -133,7 +138,8 @@ export default function EmailComposer({
         if (result.code !== "conflict") setRequestId(crypto.randomUUID());
         return;
       }
-      setSentInfo({ to: draft.to.trim(), delivered: result.delivered });
+      setSentInfo({ to, delivered: result.delivered });
+      window.dispatchEvent(new Event("lead:email-sent"));
       setStep("sent");
     });
   }
@@ -204,34 +210,49 @@ export default function EmailComposer({
             {step === "edit" && (
               <div className="grid gap-6 lg:grid-cols-2">
                 <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor={ids.to} className={label}>
-                      To
-                    </label>
-                    <input id={ids.to} type="email" className={input} value={draft.to} onChange={set("to")} autoComplete="off" list={`${ids.to}-list`} />
-                    <datalist id={`${ids.to}-list`}>
-                      {recipients.map((r) => (
-                        <option key={r.address} value={r.address}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </datalist>
-                    {recipients.length > 1 && (
-                      <div className="flex flex-wrap gap-1.5">
+                  <fieldset className="flex flex-col gap-2" aria-describedby={ids.to}>
+                    <legend className={label}>To</legend>
+                    <p id={ids.to} className="text-xs text-slate-500">
+                      {recipients.length === 0
+                        ? "No email address on file for this business. Add one below."
+                        : "Everyone ticked gets this one email together."}
+                    </p>
+                    {recipients.length > 0 && (
+                      <ul className="flex flex-col gap-1">
                         {recipients.map((r) => (
-                          <button
-                            key={r.address}
-                            type="button"
-                            onClick={() => setDraft((d) => ({ ...d, to: r.address }))}
-                            className={`rounded-full border px-2.5 py-0.5 text-xs ${draft.to === r.address ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}
-                          >
-                            {r.label}
-                          </button>
+                          <li key={r.address}>
+                            <label className="flex items-baseline gap-2 text-sm text-slate-800">
+                              <input
+                                type="checkbox"
+                                className="translate-y-0.5"
+                                checked={!unticked.has(r.address)}
+                                onChange={(e) =>
+                                  setUnticked((u) => {
+                                    const next = new Set(u);
+                                    if (e.target.checked) next.delete(r.address);
+                                    else next.add(r.address);
+                                    return next;
+                                  })
+                                }
+                              />
+                              <span className="break-all font-medium">{r.address}</span>
+                              <span className="text-xs text-slate-500">{r.label}</span>
+                            </label>
+                          </li>
                         ))}
-                      </div>
+                      </ul>
                     )}
-                    {recipients.length === 0 && <p className="text-xs text-slate-500">No email address on file for this business. Type one in.</p>}
-                  </div>
+                    <AddEmailForm
+                      leadId={leadId}
+                      onAdded={(address) =>
+                        setUnticked((u) => {
+                          const next = new Set(u);
+                          next.delete(address);
+                          return next;
+                        })
+                      }
+                    />
+                  </fieldset>
                   <div className="flex flex-col gap-1">
                     <label htmlFor={ids.subject} className={label}>
                       Subject
@@ -322,7 +343,7 @@ export default function EmailComposer({
                   <dt className="text-slate-500">From</dt>
                   <dd className="text-slate-800">{settings.from}</dd>
                   <dt className="text-slate-500">To</dt>
-                  <dd className="font-medium text-slate-900">{draft.to.trim()}</dd>
+                  <dd className="break-all font-medium text-slate-900">{to.join(", ")}</dd>
                   <dt className="text-slate-500">Subject</dt>
                   <dd className="font-medium text-slate-900">{draft.subject.trim()}</dd>
                 </dl>
@@ -359,7 +380,7 @@ export default function EmailComposer({
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className={buttonPrimary} onClick={send} disabled={sending || (!!recent && !confirmRecent)}>
-                    {sending ? "Sending…" : error ? "Try again" : `Send to ${draft.to.trim()}`}
+                    {sending ? "Sending…" : error ? "Try again" : to.length === 1 ? `Send to ${to[0]}` : `Send to ${to.length} addresses`}
                   </button>
                   <button type="button" className={buttonSecondary} onClick={() => setStep("edit")} disabled={sending}>
                     ← Back to edit
@@ -371,7 +392,9 @@ export default function EmailComposer({
             {step === "sent" && sentInfo && (
               <div className="flex flex-col items-start gap-3 py-6" role="status">
                 <p className="text-lg font-semibold text-emerald-800">
-                  {sentInfo.delivered ? `✓ Email sent to ${sentInfo.to}` : `✓ Email recorded for ${sentInfo.to} (development mode: not actually sent)`}
+                  {sentInfo.delivered
+                    ? `✓ Email sent to ${sentInfo.to.join(", ")}`
+                    : `✓ Email recorded for ${sentInfo.to.join(", ")} (development mode: not actually sent)`}
                 </p>
                 <p className="text-sm text-slate-600">It&apos;s in this lead&apos;s history{sentInfo.delivered ? " and in the company mailbox's Sent folder" : ""}.</p>
                 <button type="button" className={buttonPrimary} onClick={close}>

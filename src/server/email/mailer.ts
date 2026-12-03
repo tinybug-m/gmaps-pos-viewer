@@ -6,7 +6,8 @@ import type { EmailConfig } from "./config";
 
 export interface OutgoingMail {
   from: { name: string; address: string };
-  to: string;
+  /** All recipients get the same single email. */
+  to: string[];
   replyTo?: string;
   subject: string;
   html: string;

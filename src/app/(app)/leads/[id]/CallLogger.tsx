@@ -4,9 +4,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, useSyncExternalStore, useTransition } from "react";
 
 import { GROUP_TONE } from "@/components/OutcomeChip";
+import { CALL_UNDONE_EVENT, useQueueEmail } from "@/components/Outbox";
 import { useAnnounce } from "@/components/RecentAction";
 import FormMessage from "@/components/ui/FormMessage";
 import { buttonPrimary, buttonSecondary, card, input, label } from "@/components/ui/styles";
+import type { OutreachDraft, Recipient } from "@/lib/email/outreach";
 import { formatDateTime } from "@/lib/time";
 import {
   checkTransition,
@@ -30,6 +32,7 @@ import {
   type SkipReason,
 } from "@/lib/workflow";
 
+import AddEmailForm from "./AddEmailForm";
 import { logCallAction, skipLeadAction, undoCallAction, undoSkipAction } from "./actions";
 import { clearCallTimer, formatElapsed, startCallTimer, timedSeconds, useCallTimer, useElapsed } from "./callTimer";
 import FollowUpPicker from "./FollowUpPicker";
@@ -50,12 +53,26 @@ import FollowUpPicker from "./FollowUpPicker";
  * - Skipping is not an outcome. It sits apart, below, and asks for a reason.
  * - A call timer starts when the number is tapped (or on T); its length is
  *   saved with the outcome.
- * - After "Interested" it stays on the lead and offers the follow-up email,
- *   while the conversation is fresh.
+ * - "Email the offer" is ticked by default: an Interested, Callback or
+ *   Gatekeeper call sends the house email to every address we hold, after
+ *   a 10-second countdown with Undo. No composer, no review step.
+ * - Without it (unticked, no address), "Interested" stays on the lead and
+ *   offers the composer instead.
  * - Keys: 1–9 outcome, C call, T timer, N/P next/previous lead.
  */
 
 type Undoable = { kind: "call" | "skip"; id: string; at: Date; label: string };
+
+/** Outcomes where the prospect is worth an email straight away. */
+const EMAIL_OUTCOMES: ReadonlySet<CallOutcome> = new Set(["interested", "callback_requested", "gatekeeper"]);
+
+/** The email sent from the call panel: the house template, filled in and ready to go. */
+export interface QuickEmail {
+  draft: OutreachDraft;
+  recipients: Recipient[];
+  /** Emailed in the last week: the box starts unticked. */
+  recentlyEmailed: boolean;
+}
 
 /** A choice between keeping the lead open or closing it, for outcomes where either is common. */
 function choicesFor(outcome: CallOutcome, status: PipelineStatus): { status: PipelineStatus; title: string; hint: string }[] | null {
@@ -112,6 +129,7 @@ export default function CallLogger({
   nextLeadId,
   undoable,
   canEmail = false,
+  quickEmail = null,
 }: {
   leadId: string;
   leadName: string;
@@ -122,9 +140,12 @@ export default function CallLogger({
   undoable: Undoable | null;
   /** Offer the outreach email straight after an "Interested" call. */
   canEmail?: boolean;
+  /** Null when this lead can't be emailed from the call panel. */
+  quickEmail?: QuickEmail | null;
 }) {
   const router = useRouter();
   const announce = useAnnounce();
+  const queueEmail = useQueueEmail();
   const notesId = useId();
   const statusId = useId();
   const skipNoteId = useId();
@@ -143,12 +164,21 @@ export default function CallLogger({
   const [pending, startTransition] = useTransition();
   const [advance, setAdvance] = useAdvancePreference();
   const [emailPrompt, setEmailPrompt] = useState(false);
+  const [autoEmailOff, setAutoEmailOff] = useState(quickEmail?.recentlyEmailed ?? false);
+  // An email sent from the composer counts too.
+  useEffect(() => {
+    const onSent = () => setAutoEmailOff(true);
+    window.addEventListener("lead:email-sent", onSent);
+    return () => window.removeEventListener("lead:email-sent", onSent);
+  }, []);
+  const autoEmail = !!quickEmail && quickEmail.recipients.length > 0 && !autoEmailOff;
   const timerStartedAt = useCallTimer(leadId);
   const elapsed = useElapsed(timerStartedAt);
 
   const busy = pending || saving !== null;
-  // An interested call stays on the lead to offer the email, so it never moves on by itself.
-  const offersEmail = (o: CallOutcome | null) => o === "interested" && canEmail;
+  const emailsNow = (o: CallOutcome | null) => !!o && autoEmail && EMAIL_OUTCOMES.has(o);
+  // An interested call that isn't emailed straight away stays on the lead to offer the composer, so it never moves on by itself.
+  const offersEmail = (o: CallOutcome | null) => o === "interested" && canEmail && !emailsNow(o);
   const goesNext = advance && nextLeadId !== null && !offersEmail(step);
   // After a refresh the lead may have moved on; fall back to its current status instead of submitting one no longer offered.
   const allowedStatuses = PIPELINE_STATUSES.filter((s) => checkTransition(status, s, role).ok);
@@ -189,6 +219,11 @@ export default function CallLogger({
       }
       announce({ kind: "call", id: result.callId, leadId, leadName, label: OUTCOME_LABEL[outcome] });
       clearCallTimer();
+      if (emailsNow(outcome) && quickEmail) {
+        queueEmail({ leadId, leadName, to: quickEmail.recipients.map((r) => r.address), draft: quickEmail.draft });
+        // Once is enough: another call logged on this lead doesn't email again.
+        setAutoEmailOff(true);
+      }
       if (offersEmail(outcome)) {
         reset();
         setEmailPrompt(true);
@@ -266,6 +301,7 @@ export default function CallLogger({
       const result = undoable.kind === "call" ? await undoCallAction({ callId: undoable.id }) : await undoSkipAction({ skipId: undoable.id });
       setSaving(null);
       if (!result.ok) setError(result.message);
+      else if (undoable.kind === "call") window.dispatchEvent(new CustomEvent(CALL_UNDONE_EVENT, { detail: { leadId } }));
     });
   }
 
@@ -384,6 +420,46 @@ export default function CallLogger({
           placeholder="Who you spoke to, what they said…"
         />
       </div>
+
+      {quickEmail && (
+        <div className="flex flex-col gap-2 rounded-md border border-indigo-200 bg-indigo-50/60 px-3 py-2.5 text-sm" data-testid="auto-email">
+          {quickEmail.recipients.length > 0 ? (
+            <>
+              <label className="flex items-start gap-2 font-medium text-slate-900">
+                <input type="checkbox" className="mt-1" checked={autoEmail} onChange={(e) => setAutoEmailOff(!e.target.checked)} />
+                <span>
+                  Email the offer after an Interested, Callback or Gatekeeper call
+                  <span className="block text-xs font-normal text-slate-600">
+                    To {quickEmail.recipients.map((r) => r.address).join(", ")}
+                    {quickEmail.recentlyEmailed && " · already emailed this week"} ·{" "}
+                    <button
+                      type="button"
+                      className="font-medium text-slate-800 underline hover:text-slate-950"
+                      onClick={() => window.dispatchEvent(new Event("lead:write-email"))}
+                    >
+                      Edit first
+                    </button>
+                  </span>
+                </span>
+              </label>
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer select-none">Add another email address</summary>
+                <div className="mt-2">
+                  <AddEmailForm leadId={leadId} />
+                </div>
+              </details>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-slate-700">
+                <strong className="font-semibold text-slate-900">No email on file.</strong> Ask for one on the call and save it here; the offer then goes out
+                automatically when you log the call.
+              </p>
+              <AddEmailForm leadId={leadId} />
+            </>
+          )}
+        </div>
+      )}
 
       {step === null ? (
         <div className="flex flex-col gap-3">

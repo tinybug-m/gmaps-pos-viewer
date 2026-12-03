@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { MAX_RECIPIENTS } from "@/lib/email/outreach";
 import { MAX_IMPORT_BYTES } from "@/lib/validation";
 import { CALL_OUTCOMES, PIPELINE_STATUSES, ROLES, requiresFollowUp, SKIP_REASONS } from "@/lib/workflow";
 
@@ -132,12 +133,21 @@ export const undoSkipInput = z.object({ skipId: id });
 
 export const MAX_EMAIL_BODY = 10_000;
 
+const emailAddress = z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.").max(254));
+
+export const addContactEmailInput = z.object({ leadId: id, address: emailAddress });
+
 /** What the employee wrote. The design, sender and signature are added on the server, never taken from the client. */
 export const sendEmailInput = z.object({
   leadId: id,
   /** Made by the compose form once per send attempt; a repeat of the same id never sends twice. */
   requestId: id,
-  to: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.").max(254)),
+  /** Everyone gets the same single email; duplicates are dropped. */
+  to: z
+    .array(emailAddress)
+    .min(1, "Choose at least one recipient.")
+    .max(MAX_RECIPIENTS, `Send to at most ${MAX_RECIPIENTS} addresses at once.`)
+    .transform((list) => [...new Set(list)]),
   subject: z
     .string()
     .transform((s) => s.replace(/[\r\n]+/g, " ").trim())

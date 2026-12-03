@@ -56,7 +56,7 @@ describeDb("sending email to a lead", () => {
   const input = (leadId: string, over: Record<string, unknown> = {}) => ({
     leadId,
     requestId: randomUUID(),
-    to: "Owner@Prospect.example.com",
+    to: ["Owner@Prospect.example.com"],
     subject: "A free website redesign for Example Plumbing",
     message: "Hi there,\n\nWe're offering **an SEO package that includes a FREE full website redesign**.",
     closing: "If someone else handles your website, feel free to pass this on.",
@@ -74,7 +74,7 @@ describeDb("sending email to a lead", () => {
     if (!res.ok) return;
 
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ to: "owner@prospect.example.com", from: { address: "team@example.com" } });
+    expect(sent[0]).toMatchObject({ to: ["owner@prospect.example.com"], from: { address: "team@example.com" } });
     expect(sent[0].from.name).toMatch(/ at Chinvat Bridge$/);
     expect(sent[0].html).toContain("FREE full website redesign</strong>");
     expect(sent[0].text).toContain(alice.name);
@@ -129,6 +129,24 @@ describeDb("sending email to a lead", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("sends one email to every chosen address and records them all", async () => {
+    const lead = await leadFor();
+    const { mailer, sent } = fakeMailer();
+    const to = ["Owner@Prospect.example.com", "info@prospect.example.com", "owner@prospect.example.com"];
+    const res = await sendLeadEmail(t.db, alice, input(lead.id, { to }), deps(mailer));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toEqual(["owner@prospect.example.com", "info@prospect.example.com"]);
+    const [row] = await t.db.select().from(leadEmails).where(eq(leadEmails.id, res.emailId));
+    expect(row.toAddress).toBe("owner@prospect.example.com, info@prospect.example.com");
+
+    expect(await sendLeadEmail(t.db, alice, input(lead.id, { to: [] }), deps(mailer))).toMatchObject({ ok: false, code: "invalid" });
+    const many = Array.from({ length: 11 }, (_, i) => `p${i}@prospect.example.com`);
+    expect(await sendLeadEmail(t.db, alice, input(lead.id, { to: many }), deps(mailer))).toMatchObject({ ok: false, code: "invalid" });
+    expect(sent).toHaveLength(1);
+  });
+
   it("refuses leftover placeholders, bad addresses and header injection before anything is written", async () => {
     const lead = await leadFor();
     const { mailer, sent } = fakeMailer();
@@ -137,7 +155,7 @@ describeDb("sending email to a lead", () => {
       code: "invalid",
       message: "Replace [First Name] before sending.",
     });
-    expect(await sendLeadEmail(t.db, alice, input(lead.id, { to: "someone@example.com\r\nBcc: x@example.com" }), deps(mailer))).toMatchObject({
+    expect(await sendLeadEmail(t.db, alice, input(lead.id, { to: ["someone@example.com\r\nBcc: x@example.com"] }), deps(mailer))).toMatchObject({
       ok: false,
       code: "invalid",
     });

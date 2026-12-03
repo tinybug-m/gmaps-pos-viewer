@@ -16,7 +16,7 @@ import { getLeadActivity } from "@/server/dal/activity";
 import { getLeadForViewer, getQueue } from "@/server/dal/leads";
 import { getDb } from "@/server/db/client";
 
-import { draftForLead, recipientsFor } from "@/lib/email/outreach";
+import { draftForLead, emailReady, MAX_RECIPIENTS, RECENT_EMAIL_MS, recipientsFor } from "@/lib/email/outreach";
 import { emailConfig, publicEmailSettings } from "@/server/email/config";
 
 import CallLogger from "./CallLogger";
@@ -55,8 +55,16 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const canFollowUp = editable && !terminal && can(viewer, "lead.manageFollowUp", ref);
   const canNote = editable && can(viewer, "lead.addNote", ref);
   const canEmail = editable && can(viewer, "lead.sendEmail", ref);
+  const canAddEmail = editable && can(viewer, "lead.addContact", ref);
   const emailSettings = canEmail ? publicEmailSettings(emailConfig(), viewer.name) : null;
   const lastEmail = activity.entries.find((e) => e.kind === "email" && e.status === "sent");
+  const draft = emailSettings ? draftForLead(lead, emailSettings.sender) : null;
+  const recipients = recipientsFor(lead, activity.contactEmails);
+  // One-click email from the call panel, only when the filled-in template can go out as it is.
+  const quickEmail =
+    emailSettings && emailSettings.mode !== "off" && draft && emailReady(draft, emailSettings.sender)
+      ? { draft, recipients: recipients.slice(0, MAX_RECIPIENTS), recentlyEmailed: !!lastEmail && now.getTime() - lastEmail.at.getTime() < RECENT_EMAIL_MS }
+      : null;
 
   // "Next" walks the queue of whoever owns this lead, so an admin covering for a caller follows their order.
   const queue = w.assignee && canLog ? await getQueue(db, viewer, w.assignee.id, now) : null;
@@ -183,7 +191,13 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
       <div key={lead.id} className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:grid-rows-[auto_1fr] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_34rem]">
         <LeaveGuard active={mustRecord} />
         {canLog && <MobileCallBar leadId={lead.id} phone={lead.outreach?.phone ?? null} />}
-        <CallBrief lead={lead} lastCall={lastCall?.kind === "call" ? lastCall : null} openFollowUp={activity.openFollowUp} />
+        <CallBrief
+          lead={lead}
+          lastCall={lastCall?.kind === "call" ? lastCall : null}
+          openFollowUp={activity.openFollowUp}
+          savedEmails={activity.contactEmails}
+          canAddEmail={canAddEmail}
+        />
 
         <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto lg:p-px">
           {canLog && (
@@ -196,6 +210,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
               role={viewer.role}
               nextLeadId={nextLeadId}
               canEmail={!!emailSettings && emailSettings.mode !== "off"}
+              quickEmail={quickEmail}
             />
           )}
           {closedForCaller && (
@@ -216,8 +231,8 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
             <EmailComposer
               leadId={lead.id}
               leadName={lead.name}
-              initialDraft={draftForLead(lead, emailSettings.sender)}
-              recipients={recipientsFor(lead)}
+              initialDraft={draft!}
+              recipients={recipients}
               settings={emailSettings}
               lastEmail={lastEmail?.kind === "email" ? { at: lastEmail.at, to: lastEmail.to, by: lastEmail.by.name, subject: lastEmail.subject } : null}
               now={now}

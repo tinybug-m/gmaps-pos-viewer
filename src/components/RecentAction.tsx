@@ -6,6 +6,8 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useS
 
 import { undoCallAction, undoSkipAction } from "@/app/(app)/leads/[id]/actions";
 
+import { CALL_UNDONE_EVENT } from "./Outbox";
+
 /**
  * The undo bar. Whatever was just recorded (a call or a skip) is announced
  * here, with an Undo button and Ctrl/⌘+Z. It lives in the app layout, so it
@@ -57,6 +59,7 @@ export function RecentActionProvider({ children }: { children: React.ReactNode }
         return;
       }
       setPhase({ state: "undone" });
+      if (current.kind === "call") window.dispatchEvent(new CustomEvent(CALL_UNDONE_EVENT, { detail: { leadId: current.leadId } }));
       // Back to the lead it was on, so the right outcome can be logged straight away.
       if (pathname !== `/leads/${current.leadId}`) router.push(`/leads/${current.leadId}`);
     });

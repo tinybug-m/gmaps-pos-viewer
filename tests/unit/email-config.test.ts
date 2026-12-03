@@ -54,7 +54,7 @@ describe("mailer", () => {
   });
 
   it("doesn't send anything in log or off mode", async () => {
-    const mail = { from: { name: "A", address: "a@example.com" }, to: "b@example.com", subject: "S", html: "<p>x</p>", text: "x" };
+    const mail = { from: { name: "A", address: "a@example.com" }, to: ["b@example.com"], subject: "S", html: "<p>x</p>", text: "x" };
     const logged = await createMailer(emailConfig({ NODE_ENV: "development" })).send(mail);
     expect(logged).toMatchObject({ ok: true, delivered: false });
     expect(await createMailer(emailConfig({ NODE_ENV: "production" })).send(mail)).toEqual({ ok: false, code: "not_configured" });
