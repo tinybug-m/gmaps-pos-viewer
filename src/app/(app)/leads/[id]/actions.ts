@@ -15,6 +15,7 @@ import {
   type StatusResult,
 } from "@/server/dal/activity";
 import { correctCall, skipLead, undoCall, undoSkip, type CorrectResult, type SkipResult, type UndoResult } from "@/server/dal/corrections";
+import { addContactEmail, type AddContactEmailResult } from "@/server/dal/contacts";
 import { sendLeadEmail, type SendEmailResult } from "@/server/dal/emails";
 import { getDb } from "@/server/db/client";
 import { emailConfig } from "@/server/email/config";
@@ -87,4 +88,9 @@ export async function sendLeadEmailAction(input: unknown): Promise<SendEmailResu
   const { viewer, ctx } = await context();
   const config = emailConfig();
   return done(await sendLeadEmail(getDb(), viewer, input, { config, mailer: createMailer(config), ip: ctx.ip }));
+}
+
+export async function addContactEmailAction(input: unknown): Promise<AddContactEmailResult> {
+  const { viewer, ctx } = await context();
+  return done(await addContactEmail(getDb(), viewer, input, ctx));
 }

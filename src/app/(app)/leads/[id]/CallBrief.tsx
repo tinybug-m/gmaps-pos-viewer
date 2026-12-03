@@ -8,6 +8,7 @@ import { formatDateTime } from "@/lib/time";
 import type { TimelineEntry } from "@/server/dal/activity";
 import type { Lead } from "@/types/lead";
 
+import AddEmailForm from "./AddEmailForm";
 import CopyButton from "./CopyButton";
 import DialLink from "./DialLink";
 
@@ -39,10 +40,15 @@ export default function CallBrief({
   lead,
   lastCall,
   openFollowUp,
+  savedEmails = [],
+  canAddEmail = false,
 }: {
   lead: Omit<Lead, "searchText">;
   lastCall: CallEntry | null;
   openFollowUp: { dueAt: Date; note: string | null } | null;
+  /** Addresses the team saved for this lead. */
+  savedEmails?: { address: string; by: { name: string } }[];
+  canAddEmail?: boolean;
 }) {
   const o = lead.outreach;
   const phone = o?.phone ?? null;
@@ -51,7 +57,11 @@ export default function CallBrief({
   // When "ask for" already names the decision maker, don't list them again under other contacts.
   const dmElsewhere = !!o?.askFor && !!o.decisionMaker && !o.askFor.includes(o.decisionMaker.name);
   const others = o ? [...(dmElsewhere ? [o.decisionMaker!] : []), ...o.otherPeople] : [];
-  const emails = o?.emails ?? [];
+  const imported = new Set((o?.emails ?? []).map((e) => e.trim().toLowerCase()));
+  const emails = [
+    ...(o?.emails ?? []).map((address) => ({ address, addedBy: null as string | null })),
+    ...savedEmails.filter((s) => !imported.has(s.address)).map((s) => ({ address: s.address, addedBy: s.by.name })),
+  ];
 
   const facts: string[] = [];
   if (lead.rating !== null) facts.push(`Rated ${lead.rating.toFixed(1)}${lead.reviewCount !== null ? ` from ${lead.reviewCount.toLocaleString()} Google reviews` : " on Google"}`);
@@ -203,7 +213,7 @@ export default function CallBrief({
         </dl>
       </details>
 
-      {(others.length > 0 || emails.length > 0) && (
+      {(others.length > 0 || emails.length > 0 || canAddEmail) && (
         <details className={disclosure}>
           <summary className={summary}>
             <Chevron />
@@ -214,12 +224,18 @@ export default function CallBrief({
               <PersonRow key={`${p.name}-${i}`} person={p} isDecisionMaker={p === o?.decisionMaker} />
             ))}
             {emails.map((e) => (
-              <li key={e}>
-                <a href={`mailto:${e}`} className="text-slate-800 hover:underline">
-                  {e}
+              <li key={e.address}>
+                <a href={`mailto:${e.address}`} className="text-slate-800 hover:underline">
+                  {e.address}
                 </a>
+                {e.addedBy && <span className="ml-2 text-xs text-slate-500">added by {e.addedBy}</span>}
               </li>
             ))}
+            {canAddEmail && (
+              <li className="pt-1">
+                <AddEmailForm leadId={lead.id} />
+              </li>
+            )}
           </ul>
         </details>
       )}

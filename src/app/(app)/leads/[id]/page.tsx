@@ -55,6 +55,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const canFollowUp = editable && !terminal && can(viewer, "lead.manageFollowUp", ref);
   const canNote = editable && can(viewer, "lead.addNote", ref);
   const canEmail = editable && can(viewer, "lead.sendEmail", ref);
+  const canAddEmail = editable && can(viewer, "lead.addContact", ref);
   const emailSettings = canEmail ? publicEmailSettings(emailConfig(), viewer.name) : null;
   const lastEmail = activity.entries.find((e) => e.kind === "email" && e.status === "sent");
 
@@ -183,7 +184,13 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
       <div key={lead.id} className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:grid-rows-[auto_1fr] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_34rem]">
         <LeaveGuard active={mustRecord} />
         {canLog && <MobileCallBar leadId={lead.id} phone={lead.outreach?.phone ?? null} />}
-        <CallBrief lead={lead} lastCall={lastCall?.kind === "call" ? lastCall : null} openFollowUp={activity.openFollowUp} />
+        <CallBrief
+          lead={lead}
+          lastCall={lastCall?.kind === "call" ? lastCall : null}
+          openFollowUp={activity.openFollowUp}
+          savedEmails={activity.contactEmails}
+          canAddEmail={canAddEmail}
+        />
 
         <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto lg:p-px">
           {canLog && (
@@ -217,7 +224,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
               leadId={lead.id}
               leadName={lead.name}
               initialDraft={draftForLead(lead, emailSettings.sender)}
-              recipients={recipientsFor(lead)}
+              recipients={recipientsFor(lead, activity.contactEmails)}
               settings={emailSettings}
               lastEmail={lastEmail?.kind === "email" ? { at: lastEmail.at, to: lastEmail.to, by: lastEmail.by.name, subject: lastEmail.subject } : null}
               now={now}

@@ -20,7 +20,7 @@ import {
 } from "@/lib/workflow";
 import type { Db, Tx } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
-import { callLogs, followUps, leadAssignments, leadEmails, leadNotes, leads, leadSkips, leadStatusChanges, users } from "../db/schema";
+import { callLogs, followUps, leadAssignments, leadContactEmails, leadEmails, leadNotes, leads, leadSkips, leadStatusChanges, users } from "../db/schema";
 import { fail, NOT_FOUND, type Failure, type Result } from "../result";
 import {
   addNoteInput,
@@ -482,6 +482,8 @@ export interface LeadActivity {
   undoable: Undoable | null;
   /** Emails that reached the mail server. */
   sentEmails: number;
+  /** Addresses the team saved for this lead, oldest first. */
+  contactEmails: { address: string; at: Date; by: Person }[];
 }
 
 const person = (id: string | null, name: string | null): Person | null => (id && name !== null ? { id, name } : null);
@@ -509,7 +511,7 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown, n
   const seesAllFeedback = can(viewer, "lead.addFeedback");
   const seesVoidedText = can(viewer, "entries.void");
 
-  const [calls, notes, statuses, follows, assignments, skips, emails] = await Promise.all([
+  const [calls, notes, statuses, follows, assignments, skips, emails, contacts] = await Promise.all([
     db
       .select({ c: callLogs, byName: by.name, voiderName: voider.name })
       .from(callLogs)
@@ -570,6 +572,12 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown, n
       .from(leadEmails)
       .innerJoin(by, eq(by.id, leadEmails.sentBy))
       .where(eq(leadEmails.leadId, id)),
+    db
+      .select({ address: leadContactEmails.address, at: leadContactEmails.createdAt, byId: leadContactEmails.addedBy, byName: by.name })
+      .from(leadContactEmails)
+      .innerJoin(by, eq(by.id, leadContactEmails.addedBy))
+      .where(eq(leadContactEmails.leadId, id))
+      .orderBy(leadContactEmails.createdAt),
   ]);
 
   const voided = (at: Date | null, byId: string | null, name: string | null, reason: string | null, kind: VoidKind = "void") =>
@@ -705,6 +713,7 @@ export async function getLeadActivity(db: Db, viewer: Viewer, leadId: unknown, n
     liveCalls: calls.filter(({ c }) => !c.voidedAt).length,
     undoable,
     sentEmails: emails.filter((e) => e.status === "sent").length,
+    contactEmails: contacts.map((c) => ({ address: c.address, at: c.at, by: { id: c.byId, name: c.byName } })),
   };
 }
 

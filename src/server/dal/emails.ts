@@ -77,7 +77,8 @@ export async function sendLeadEmail(db: Db, actor: Viewer & { name: string }, in
           requestId,
           templateId: OUTREACH_TEMPLATE_ID,
           fromAddress: config.fromAddress,
-          toAddress: to,
+          // One email to everyone; the history shows the list as it was addressed.
+          toAddress: to.join(", "),
           subject,
           bodyText: rendered.text,
           bodyHtml: rendered.html,
