@@ -1,3 +1,4 @@
+import type { Country } from "@/lib/country";
 import { issueTemplateLabel } from "@/lib/issues";
 import type { Lead, LeadSource, LeadStatus } from "@/types/lead";
 
@@ -14,6 +15,7 @@ export const SCORE_BANDS: { key: ScoreBand; label: string; min: number; max: num
 export interface LeadFilters {
   statuses: Set<LeadStatus>;
   scoreBands: Set<ScoreBand>;
+  country: Country | null;
   cities: Set<string>;
   sources: Set<LeadSource>;
   issueTemplates: Set<string>;
@@ -27,6 +29,7 @@ export function defaultFilters(): LeadFilters {
   return {
     statuses: new Set<LeadStatus>(["POOR", "NEEDS_IMPROVEMENT", "NO_WEBSITE"]),
     scoreBands: new Set(),
+    country: null,
     cities: new Set(),
     sources: new Set(),
     issueTemplates: new Set(),
@@ -41,6 +44,7 @@ export function isDefaultFilters(filters: LeadFilters): boolean {
   return (
     setsEqual(filters.statuses, defaults.statuses) &&
     filters.scoreBands.size === 0 &&
+    filters.country === null &&
     filters.cities.size === 0 &&
     filters.sources.size === 0 &&
     filters.issueTemplates.size === 0 &&
@@ -70,6 +74,7 @@ export function applyFilters<T extends Lead>(leads: T[], filters: LeadFilters): 
   return leads.filter((lead) => {
     if (filters.statuses.size > 0 && !filters.statuses.has(lead.status)) return false;
     if (!matchesScoreBand(lead.seoScore, filters.scoreBands)) return false;
+    if (filters.country && lead.country !== filters.country) return false;
     if (filters.cities.size > 0 && !filters.cities.has(lead.city)) return false;
     if (filters.sources.size > 0 && !filters.sources.has(lead.source)) return false;
     if (filters.niches.size > 0 && (lead.niche === null || !filters.niches.has(lead.niche))) return false;

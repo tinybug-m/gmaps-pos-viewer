@@ -35,7 +35,8 @@ function syntheticLeads(): RawLead[] {
     seoStatus: "POOR",
     issues: ["Missing meta description"],
     // Enriched call-sheet fields sit at the top level of an import row.
-    phone: `+44 20 7946 0${100 + i}`,
+    // Lead 3 is American, so caller A has two countries to switch between.
+    phone: i === 2 ? "+1 202-555-0102" : `+44 20 7946 0${100 + i}`,
     // The first two leads carry a full call sheet, like a real export.
     ...(i < 2 && {
       category: "Plumber",

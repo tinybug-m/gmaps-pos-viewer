@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import FollowUpBadge from "@/components/FollowUpBadge";
 import PipelineBadge from "@/components/PipelineBadge";
 import { buttonSecondary, card, input } from "@/components/ui/styles";
+import { countCountries, COUNTRY_COOKIE, COUNTRY_LABEL, parseCountry } from "@/lib/country";
 import { can } from "@/lib/permissions";
-import { QUEUE_SECTION_LABEL, QUEUE_SECTIONS, queueOrder, type QueueSection } from "@/lib/queue";
+import { QUEUE_SECTION_LABEL, QUEUE_SECTIONS, queueForCountry, queueOrder, type QueueSection } from "@/lib/queue";
 import { formatDateTime } from "@/lib/time";
 import { OUTCOME_LABEL } from "@/lib/workflow";
 import { PhoneIcon } from "@/components/LeadDetails";
@@ -17,6 +19,8 @@ import { getDashboard } from "@/server/dal/metrics";
 import { listAssignees } from "@/server/dal/users";
 import { getDb } from "@/server/db/client";
 import type { TeamLead } from "@/types/lead";
+
+import QueueCountrySwitch from "./QueueCountrySwitch";
 
 export const metadata: Metadata = { title: "Queue" };
 
@@ -36,15 +40,18 @@ export default async function QueuePage(props: PageProps<"/queue">) {
   const viewAll = can(viewer, "leads.viewAll");
   const ownerId = typeof user === "string" && viewAll ? user : viewer.id;
 
-  const [queue, team, today] = await Promise.all([
+  const [fullQueue, team, today] = await Promise.all([
     getQueue(db, viewer, ownerId),
     viewAll ? listAssignees(db, viewer) : Promise.resolve(null),
     getDashboard(db, viewer, "today"),
   ]);
   const members = (team ?? []).filter((u) => ASSIGNABLE_ROLES.includes(u.role));
-  if (!queue || (ownerId !== viewer.id && !members.some((m) => m.id === ownerId))) notFound();
+  if (!fullQueue || (ownerId !== viewer.id && !members.some((m) => m.id === ownerId))) notFound();
 
   const owner = ownerId === viewer.id ? null : members.find((m) => m.id === ownerId)!;
+  const country = parseCountry((await cookies()).get(COUNTRY_COOKIE)?.value);
+  const counts = countCountries(QUEUE_SECTIONS.flatMap((s) => fullQueue[s]));
+  const queue = queueForCountry(fullQueue, country);
   const total = queueOrder(queue).length;
   const first = queueOrder(queue)[0];
   const mine = today.people.find((p) => p.id === ownerId);
@@ -63,7 +70,7 @@ export default async function QueuePage(props: PageProps<"/queue">) {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{owner ? `${owner.name}'s queue` : "My queue"}</h1>
           <p className="mt-1 text-sm text-slate-600">
-            {total === 0 ? "Nothing to call." : `${total} open ${total === 1 ? "lead" : "leads"}, in the order to call them.`}
+            {total === 0 ? "Nothing to call." : `${total} open ${country ? `${COUNTRY_LABEL[country]} ` : ""}${total === 1 ? "lead" : "leads"}, in the order to call them.`}
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
@@ -97,6 +104,8 @@ export default async function QueuePage(props: PageProps<"/queue">) {
         </div>
       </div>
 
+      <QueueCountrySwitch value={country} counts={counts} />
+
       <section aria-labelledby="today-heading" className={`${card} flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4`}>
         <h2 id="today-heading" className="text-sm font-medium text-slate-500">
           {owner ? `${owner.name.split(" ")[0]} today` : "You today"}
@@ -118,7 +127,9 @@ export default async function QueuePage(props: PageProps<"/queue">) {
 
       {total === 0 && (
         <div className={`${card} px-6 py-10 text-center text-sm text-slate-500`}>
-          {owner ? (
+          {country && queueOrder(fullQueue).length > 0 ? (
+            `No open ${COUNTRY_LABEL[country]} leads. Pick another country above.`
+          ) : owner ? (
             `${owner.name} has no open leads.`
           ) : viewAll ? (
             <>

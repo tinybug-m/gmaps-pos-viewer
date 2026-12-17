@@ -1,3 +1,4 @@
+import type { Country } from "@/lib/country";
 import { sortLeads } from "@/lib/sort";
 import { isTerminal } from "@/lib/workflow";
 import type { TeamLead } from "@/types/lead";
@@ -60,6 +61,12 @@ export function buildQueue(leads: TeamLead[]): Queue {
     direction: "asc",
   });
   return queue;
+}
+
+/** The queue with only one country's leads; null keeps them all. */
+export function queueForCountry(queue: Queue, country: Country | null): Queue {
+  if (!country) return queue;
+  return Object.fromEntries(QUEUE_SECTIONS.map((s) => [s, queue[s].filter((l) => l.country === country)])) as Queue;
 }
 
 export function queueOrder(queue: Queue): string[] {

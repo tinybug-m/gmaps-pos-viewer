@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, isNotNull, isNull, notInArray, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { countCountries } from "@/lib/country";
 import { selectLeads, type LeadList, type LeadQuery } from "@/lib/lead-query";
 import {
   buildLead,
@@ -121,7 +122,9 @@ export async function listLeadsForViewer(db: DbOrTx, viewer: Viewer, query: Lead
     pageCount: page.pageCount,
     counts: getSummaryCounts(all),
     options: {
-      cities: getCities(all),
+      countries: countCountries(all),
+      // Picking a country narrows the city list to it.
+      cities: getCities(effective.filters.country ? all.filter((l) => l.country === effective.filters.country) : all),
       issueOptions: getIssueOptions(all),
       niches: getNiches(all),
       showOutreach: hasOutreachData(all),

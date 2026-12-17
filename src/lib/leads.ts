@@ -1,3 +1,4 @@
+import { countryOf } from "@/lib/country";
 import { extractResponseMs, issueTemplateLabel, parseIssue } from "@/lib/issues";
 import type {
   Lead,
@@ -52,6 +53,7 @@ export function computeSource(raw: RawLead): LeadSource {
 
 function enrichedFields(raw: RawLead) {
   return {
+    country: countryOf({ city: raw.city, mapsUrl: raw.mapsUrl, phone: raw.outreach?.phone }),
     category: raw.category ?? null,
     niche: raw.niche ?? null,
     rating: raw.rating ?? null,

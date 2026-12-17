@@ -1,3 +1,4 @@
+import { parseCountry, type CountryCounts } from "@/lib/country";
 import { applyFilters, defaultFilters, isDefaultFilters, SCORE_BANDS, type LeadFilters, type ScoreBand } from "@/lib/filters";
 import type { SummaryCounts } from "@/lib/leads";
 import { DEFAULT_SORT, INITIAL_DIRECTION, sortLeads, type SortDirection, type SortKey } from "@/lib/sort";
@@ -143,6 +144,7 @@ export function parseLeadQuery(params: ParamReader): LeadQuery {
     filters: {
       statuses,
       scoreBands: setOf(params, "band", BANDS),
+      country: parseCountry(params.get("country")),
       cities: setOf(params, "city"),
       sources: setOf(params, "source", SOURCES),
       issueTemplates: setOf(params, "issue"),
@@ -177,6 +179,7 @@ export function serializeLeadQuery(query: LeadQuery): URLSearchParams {
   }
   append("band", inOrder(f.scoreBands, BANDS));
   append("source", inOrder(f.sources, SOURCES));
+  if (f.country) params.set("country", f.country);
   append("city", inOrder(f.cities));
   append("niche", inOrder(f.niches));
   append("issue", inOrder(f.issueTemplates));
@@ -263,6 +266,7 @@ export function selectLeads<T extends Lead & { workflow: LeadWorkflow }>(
 }
 
 export interface LeadListOptions {
+  countries: CountryCounts;
   cities: string[];
   issueOptions: string[];
   niches: string[];

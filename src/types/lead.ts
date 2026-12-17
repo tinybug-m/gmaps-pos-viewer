@@ -1,3 +1,4 @@
+import type { Country } from "@/lib/country";
 import type { FollowUpBucket } from "@/lib/time";
 import type { CallOutcome, PipelineStatus } from "@/lib/workflow";
 
@@ -80,6 +81,7 @@ export interface Lead {
   seoScore: number | null;
   status: LeadStatus;
   city: string;
+  country: Country;
   issues: ParsedIssue[];
   issueCount: number;
   priority: LeadPriority;
