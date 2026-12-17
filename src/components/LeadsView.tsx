@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 
+import CountrySwitch from "@/components/CountrySwitch";
 import EmptyState from "@/components/EmptyState";
 import FilterBar from "@/components/FilterBar";
 import LeadDetailDrawer from "@/components/LeadDetailDrawer";
@@ -146,6 +147,13 @@ export default function LeadsView({
           </Link>
         )}
       </header>
+
+      <CountrySwitch
+        value={current.filters.country}
+        counts={list.options.countries}
+        // Cities belong to one country, so a city picked before wouldn't match after switching.
+        onChange={(country) => change({ ...current, filters: { ...current.filters, country, cities: new Set() } })}
+      />
 
       {list.total > 0 && <SummaryCards counts={list.counts} />}
 

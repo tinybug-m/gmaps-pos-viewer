@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 
@@ -7,8 +8,9 @@ import FollowUpBadge from "@/components/FollowUpBadge";
 import LeadDetails, { legalFormNeedsCheck } from "@/components/LeadDetails";
 import PipelineBadge from "@/components/PipelineBadge";
 import { card } from "@/components/ui/styles";
+import { COUNTRY_COOKIE, parseCountry } from "@/lib/country";
 import { can } from "@/lib/permissions";
-import { nextInQueue, prevInQueue, queueOrder } from "@/lib/queue";
+import { nextInQueue, prevInQueue, queueForCountry, queueOrder } from "@/lib/queue";
 import { formatDateTime, startOfDay } from "@/lib/time";
 import { isTerminal, OUTCOME_LABEL } from "@/lib/workflow";
 import { requireViewer } from "@/server/auth/session";
@@ -67,7 +69,10 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
       : null;
 
   // "Next" walks the queue of whoever owns this lead, so an admin covering for a caller follows their order.
-  const queue = w.assignee && canLog ? await getQueue(db, viewer, w.assignee.id, now) : null;
+  // It stays in the country picked on the queue page, unless this lead itself is from another one.
+  const country = parseCountry((await cookies()).get(COUNTRY_COOKIE)?.value);
+  const fullQueue = w.assignee && canLog ? await getQueue(db, viewer, w.assignee.id, now) : null;
+  const queue = fullQueue && queueForCountry(fullQueue, country === lead.country ? country : null);
   const order = queue ? queueOrder(queue) : [];
   const nextLeadId = queue ? nextInQueue(order, lead.id) : null;
   const prevLeadId = queue ? prevInQueue(order, lead.id) : null;

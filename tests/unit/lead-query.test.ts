@@ -59,6 +59,7 @@ describe("parseLeadQuery / serializeLeadQuery", () => {
       filters: {
         statuses: new Set(["POOR", "GOOD"]),
         scoreBands: new Set(["0-30"]),
+        country: "US",
         cities: new Set(["Testford", "Sampleton"]),
         sources: new Set(["trustpilot"]),
         issueTemplates: new Set(["Missing page title"]),
